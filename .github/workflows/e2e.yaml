@@ -88,7 +88,10 @@ jobs:
               -e "s|^\([[:space:]]*\)certificate:.*|\1certificate: ${PWD}/harbor.crt|" \
               -e "s|^\([[:space:]]*\)private_key:.*|\1private_key: ${PWD}/harbor.key|" \
               harbor.yml.tmpl > harbor.yml
-          ./install.sh --with-trivy
+          # prepare runs in a root-owned container and writes harbor/common/config
+          # files that docker compose reads on the host; run the installer as root
+          # so those generated files are readable.
+          sudo ./install.sh --with-trivy
           # attach Harbor's nginx to the shared network under the registry hostname
           docker network connect --alias ${HARBOR_HOST} ${E2E_NETWORK} nginx
           # probe Harbor through the shared network (Docker embedded DNS)

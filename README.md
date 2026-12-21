@@ -37,18 +37,15 @@ report on the build.
 Harbor 1.x is **not supported**. The plugin uses the Harbor `/api/v2.0` REST API and expects
 `scan_overview` to be returned when artifacts are requested with `with_scan_overview=true`.
 
-The matrix below was last verified on 2026-12-21 by the manual E2E workflow
-(`.github/workflows/e2e.yaml`), including webhook secret authentication, failure/success paths,
-and JSON/SARIF report assertions.
+The following versions are verified by the manual E2E workflow
+(`.github/workflows/e2e.yaml`) on 2026-12-21, including webhook secret auth,
+failure/success paths, and JSON/SARIF report assertions.
 
-| Harbor version | Harbor API | Scan report MIME type | Scanner | Plugin version | Status | Notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| `v2.16.0` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |
-| `v2.15.5` | `/api/v2.0` | `application/vnd.security.vulnerability.report; version=1.1` | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |
-| `v2.14.6` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |
-| `v2.13.6` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |
-| `v2.0` – `v2.12.x` | `/api/v2.0` | v1.0 (legacy) / v1.1 | Trivy or compatible | master / next release | Expected | Legacy v1.0 artifact, vulnerability, and webhook payloads are covered by contract fixtures; not E2E tested. |
-| `v1.x` | v1 API | N/A | N/A | any | Unsupported | Harbor 1.x does not provide the v2.0 API used by this plugin. |
+| Harbor version | Status | Notes |
+| --- | --- | --- |
+| `v2.13.6` – `v2.16.0` | Tested | E2E matrix covers `v2.13.6`, `v2.14.6`, `v2.15.5`, `v2.16.0` |
+| `v2.0` – `v2.12.x` | Expected | Legacy v1.0 report/webhook payloads covered by contract fixtures; not E2E tested |
+| `v1.x` | Unsupported | No `/api/v2.0` API |
 
 ### API assumptions
 
@@ -93,8 +90,6 @@ On `Manage Jenkins` → `System` → `Harbor` you can set:
 | --- | --- | --- |
 | **Default acceptable severity** | `High` | Global threshold applied when neither the Pipeline step nor the Harbor server overrides it. |
 | **Harbor Servers** | empty | One or more named Harbor server records. |
-
-![Global Harbor configuration](docs/images/add-harbor-server.png)
 
 Each Harbor server record has the following fields:
 
@@ -168,6 +163,15 @@ node {
 If the build console does not contain usable Docker push output and `fullImageName` is omitted,
 supply `fullImageName` explicitly (the step will run `docker inspect` against it to resolve the
 digest). The build fails with a clear message if the image reference or digest cannot be resolved.
+
+A build that waits for a scan logs the step progress and final decision, for example:
+
+```text
+Checking scan status of Harbor artifact 'harbor.example.com/beijing/alpine-test:1' on server 'Harbor Example'
+Using acceptable severity threshold 'Medium' (pipeline step)
+Harbor artifact 'harbor.example.com/beijing/alpine-test:1' scan completed. Severity is Critical
+Pipeline aborted due to severity failure: Critical
+```
 
 ## Webhook setup
 

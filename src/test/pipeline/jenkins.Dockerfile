@@ -8,7 +8,7 @@ USER root
 # docker CLI so pipeline `docker` steps can talk to the host daemon via the mounted socket
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 USER jenkins
-# docker-workflow: pipeline `docker` steps;
-# handy-uri-templates-2-api + okhttp-api: runtime dependencies of the harbor plugin under test
-RUN jenkins-plugin-cli --plugins docker-workflow handy-uri-templates-2-api okhttp-api
+# docker-workflow: pipeline `docker` steps and declarative pipeline;
+# git, handy-uri-templates-2-api, okhttp-api: runtime plugin dependencies of the harbor plugin under test
+RUN jenkins-plugin-cli --plugins docker-workflow git handy-uri-templates-2-api okhttp-api
 COPY harbor.hpi /usr/share/jenkins/ref/plugins/harbor.hpi

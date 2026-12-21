@@ -13,6 +13,8 @@ import io.jenkins.plugins.harbor.util.HarborConstants;
 import io.jenkins.plugins.harbor.util.JsonParser;
 import io.jenkins.plugins.okhttp.api.JenkinsOkHttpClient;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -123,7 +125,7 @@ public class HarborClientImpl implements HarborClient {
         HttpUrl apiUrl = addQueryParameter(
                 UriTemplate.fromTemplate(baseUrl + API_GET_VULNERABILITY_ADDITION_PATH)
                         .set("project_name", projectName)
-                        .set("repository_name", repositoryName)
+                        .set("repository_name", encodeRepositoryName(repositoryName))
                         .set("reference", reference),
                 null);
         String body = httpGet(apiUrl);
@@ -177,7 +179,7 @@ public class HarborClientImpl implements HarborClient {
         HttpUrl apiUrl = addQueryParameter(
                 UriTemplate.fromTemplate(baseUrl + API_LIST_ARTIFACTS_PATH)
                         .set("project_name", projectName)
-                        .set("repository_name", repositoryName),
+                        .set("repository_name", encodeRepositoryName(repositoryName)),
                 extraParams);
         return JsonParser.toJava(httpGet(apiUrl), Artifact[].class);
     }
@@ -189,10 +191,18 @@ public class HarborClientImpl implements HarborClient {
         HttpUrl apiUrl = addQueryParameter(
                 UriTemplate.fromTemplate(baseUrl + API_GET_ARTIFACT_PATH)
                         .set("project_name", projectName)
-                        .set("repository_name", repositoryName)
+                        .set("repository_name", encodeRepositoryName(repositoryName))
                         .set("reference", reference),
                 extraParams);
         return JsonParser.toJava(httpGet(apiUrl), Artifact.class);
+    }
+
+    /**
+     * Harbor API v2.0 requires repository names containing {@code /} to be URL-encoded twice.
+     * {@link UriTemplate} encodes variables once during expansion, so pre-encode one level here.
+     */
+    private static String encodeRepositoryName(String repositoryName) {
+        return URLEncoder.encode(repositoryName, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private HttpUrl addQueryParameter(UriTemplate template, @Nullable Map<String, String> extraParams) {

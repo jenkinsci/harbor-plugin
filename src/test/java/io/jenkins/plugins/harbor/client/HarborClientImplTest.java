@@ -144,8 +144,9 @@ public class HarborClientImplTest {
         server.enqueue(
                 new MockResponse().setResponseCode(404).setBody("{\"errors\":[{\"message\":\"artifact not found\"}]}"));
 
-        HarborRequestException exception = assertThrows(HarborRequestException.class, () -> client(false)
-                .getArtifact("library", "ubuntu", "sha256:missing", null));
+        HarborRequestException exception = assertThrows(
+                HarborRequestException.class,
+                () -> client(false).getArtifact("library", "ubuntu", "sha256:missing", null));
         assertEquals(404, exception.getHttpCode());
         assertTrue(exception.getMessage().contains("404"));
         assertFalse(exception.getMessage().contains("artifact not found"));
@@ -208,8 +209,43 @@ public class HarborClientImplTest {
     @Test
     public void getVulnerabilitiesAdditionRejectsInvalidJson() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody("not json"));
-        assertThrows(io.jenkins.plugins.harbor.HarborException.class, () -> client(false)
-                .getVulnerabilitiesAddition("library", "ubuntu", "sha256:a1b2c3"));
+        assertThrows(
+                io.jenkins.plugins.harbor.HarborException.class,
+                () -> client(false).getVulnerabilitiesAddition("library", "ubuntu", "sha256:a1b2c3"));
+    }
+
+    @Test
+    public void getArtifactDoubleEncodesNestedRepositoryName() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(ARTIFACT_JSON));
+
+        client(false).getArtifact("myproject", "my/nested/image", "sha256:a1b2c3", null);
+
+        RecordedRequest request = server.takeRequest();
+        assertEquals(
+                "/api/v2.0/projects/myproject/repositories/my%252Fnested%252Fimage/artifacts/sha256%3Aa1b2c3",
+                request.getPath());
+    }
+
+    @Test
+    public void listArtifactsDoubleEncodesNestedRepositoryName() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("[]"));
+
+        client(false).listArtifacts("myproject", "my/nested/image", null);
+
+        RecordedRequest request = server.takeRequest();
+        assertEquals("/api/v2.0/projects/myproject/repositories/my%252Fnested%252Fimage/artifacts", request.getPath());
+    }
+
+    @Test
+    public void getVulnerabilitiesAdditionDoubleEncodesNestedRepositoryName() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("{}"));
+
+        client(false).getVulnerabilitiesAddition("myproject", "my/nested/image", "sha256:a1b2c3");
+
+        RecordedRequest request = server.takeRequest();
+        assertEquals(
+                "/api/v2.0/projects/myproject/repositories/my%252Fnested%252Fimage/artifacts/sha256%3Aa1b2c3/additions/vulnerabilities",
+                request.getPath());
     }
 
     @Test

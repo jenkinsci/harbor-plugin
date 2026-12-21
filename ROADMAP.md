@@ -314,8 +314,9 @@ reading source code first.
   intentionally left as optional follow-ups to avoid forcing new dependencies on all users.
 - **M4 storage:** findings are bounded to 200 per report with `findingsTruncated`; full vulnerability
   data remains in Harbor, linked from the report.
-- **M5 evidence:** `v2.15.5` is marked tested from the prior manual E2E run; the other matrix rows are
-  wired into `.github/workflows/e2e.yaml` and marked expected until a run passes.
+- **M5 evidence:** all four pinned matrix versions (`v2.13.6`, `v2.14.6`, `v2.15.5`, `v2.16.0`)
+  are marked tested after the manual E2E workflow passed for each, including webhook secret auth,
+  failure/success paths, and JSON/SARIF report assertions.
 
 ## Contribution process
 

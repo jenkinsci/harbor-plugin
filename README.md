@@ -37,6 +37,10 @@ report on the build.
 Harbor 1.x is **not supported**. The plugin uses the Harbor `/api/v2.0` REST API and expects
 `scan_overview` to be returned when artifacts are requested with `with_scan_overview=true`.
 
+The matrix below was last verified on 2026-12-21 by the manual E2E workflow
+(`.github/workflows/e2e.yaml`), including webhook secret authentication, failure/success paths,
+and JSON/SARIF report assertions.
+
 | Harbor version | Harbor API | Scan report MIME type | Scanner | Plugin version | Status | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `v2.16.0` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |

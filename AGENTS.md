@@ -49,8 +49,12 @@ mvn hpi:run
 - Use `mvn clean verify` before opening a pull request or finalizing a dependency/API change.
 - Run the smallest relevant test or build for iterative work; use `mvn clean verify` for final verification.
 - `mvn hpi:run` starts Jenkins locally at `http://localhost:8080/jenkins/`.
-- The repository currently has no `src/test/java` suite. Add focused JUnit/Mockito tests there for pure logic and Jenkins integration behavior instead of relying only on the pipeline fixture.
-- Run a single test by class or method once tests exist, for example:
+- The automated test pyramid lives under `src/test/java` and runs without Docker or a real Harbor:
+  - Pure unit tests (`client/models/SeverityTest`, `steps/ImageTest`, `util/WebhookPayloadParsingTest`): enum ordering, image-name parsing, and deserialization of a real Harbor webhook payload fixture under `src/test/resources/io/jenkins/plugins/harbor/`.
+  - `client/HarborClientImplTest`: drives the OkHttp client against okhttp `MockWebServer` (a fake Harbor). Needs a `JenkinsRule` because the client installs a Jenkins proxy selector that reads global proxy config on every request.
+  - `steps/WaitForHarborWebhookStepTest`: in-process Jenkins (`JenkinsRule`) running real pipelines via `workflow-*` test dependencies; covers severity threshold abort/continue and webhook-driven pause/resume by POSTing to the `harbor-webhook` endpoint.
+- Keep new logic covered at the lowest layer that can express it: pure parsing/threshold logic as plain JUnit, HTTP behavior via MockWebServer, pipeline behavior via `JenkinsRule`. Do not rely only on the Docker pipeline fixture.
+- Run a single test by class or method, for example:
 
 ```bash
 mvn test -Dtest=ClassNameTest

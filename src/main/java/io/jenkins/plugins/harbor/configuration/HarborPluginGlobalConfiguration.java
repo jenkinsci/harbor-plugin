@@ -1,6 +1,7 @@
 package io.jenkins.plugins.harbor.configuration;
 
 import hudson.Extension;
+import hudson.Util;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.client.models.Severity;
@@ -9,12 +10,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.logging.Logger;
 import jenkins.model.GlobalConfiguration;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
-import org.apache.commons.lang.StringUtils;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.StaplerRequest;
 
@@ -35,11 +36,11 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
     }
 
     public static HarborServer getHarborServerByName(String name) {
-        if (StringUtils.isBlank(name)) {
+        if (Util.fixEmptyAndTrim(name) == null) {
             throw new HarborException("The Harbor Server Name Is Invalid: server name is empty");
         }
         return get().getServers().stream()
-                .filter(harborServer -> harborServer != null && StringUtils.equals(name, harborServer.getName()))
+                .filter(harborServer -> harborServer != null && Objects.equals(name, harborServer.getName()))
                 .findFirst()
                 .orElseThrow(() -> new HarborException("The Harbor Server Name Is Invalid: " + name));
     }

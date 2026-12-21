@@ -171,12 +171,27 @@ jobs:
             harbor-e2e-jenkins
           # let Harbor's containers (harbor-core) resolve the Jenkins container for webhooks
           HARBOR_NETWORK=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' harbor-core | awk '{print $1}')
-          docker network connect "${HARBOR_NETWORK}" jenkins-e2e
+          docker network connect --alias jenkins-e2e "${HARBOR_NETWORK}" jenkins-e2e
           for _ in $(seq 1 60); do
             curl -sf http://localhost:8080/login >/dev/null 2>&1 && break
             sleep 5
           done
           curl -sf http://localhost:8080/login >/dev/null || { echo "Jenkins did not start"; docker logs jenkins-e2e; exit 1; }
+          # verify the webhook target resolves and answers from Harbor's network
+          reachable=false
+          for _ in $(seq 1 30); do
+            if docker run --rm --network "${HARBOR_NETWORK}" curlimages/curl:latest \
+                -fsS http://jenkins-e2e:8080/login >/dev/null 2>&1; then
+              reachable=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "${reachable}" != "true" ]; then
+            echo "Jenkins is not reachable as http://jenkins-e2e:8080 from Harbor network '${HARBOR_NETWORK}'"
+            docker ps -a || true
+            exit 1
+          fi
 
       - name: Configure Jenkins (credentials + Harbor server + pipeline job)
         run: |
@@ -207,10 +222,10 @@ jobs:
             curl -sf -u "admin:${PASS}" -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" -X POST \
               "http://localhost:8080/job/${job}/build" >/dev/null
             local result=""
-            for _ in $(seq 1 240); do
+            for i in $(seq 1 240); do
               sleep 10
               local json
-              json=$(curl -s -u "admin:${PASS}" -b /tmp/cookies \
+              json=$(curl -s --max-time 30 -u "admin:${PASS}" -b /tmp/cookies \
                 "http://localhost:8080/job/${job}/lastBuild/api/json?tree=building,result" || true)
               local building
               building=$(jq -r '.building // empty' <<<"${json}" 2>/dev/null) || true
@@ -218,9 +233,25 @@ jobs:
                 result=$(jq -r '.result' <<<"${json}")
                 break
               fi
+              # progress on stderr so it stays visible inside the command substitution
+              if [ "$((i % 6))" -eq 0 ]; then
+                echo "[${job}] still running after $((i * 10))s (building=${building:-unknown})" >&2
+                curl -s --max-time 30 -u "admin:${PASS}" -b /tmp/cookies \
+                  "http://localhost:8080/job/${job}/lastBuild/consoleText" \
+                  | tail -n 5 >&2 || true
+              fi
+              if [ "${i}" -eq 12 ]; then
+                echo "[${job}] state after 120s; Harbor jobservice recent log:" >&2
+                docker logs harbor-jobservice --tail 40 2>&1 | tail -n 40 >&2 || true
+              fi
             done
             if [ -z "${result}" ]; then
-              echo "${job}: pipeline did not finish in time (stuck paused? webhook never delivered?)"
+              echo "${job}: pipeline did not finish in time (stuck paused? webhook never delivered?)" >&2
+              echo "[${job}] final Jenkins console:" >&2
+              curl -s --max-time 30 -u "admin:${PASS}" -b /tmp/cookies \
+                "http://localhost:8080/job/${job}/lastBuild/consoleText" | tail -n 120 >&2 || true
+              echo "[${job}] final Harbor jobservice log:" >&2
+              docker logs harbor-jobservice --tail 80 2>&1 | tail -n 80 >&2 || true
               exit 1
             fi
             echo "${job} result: ${result}"

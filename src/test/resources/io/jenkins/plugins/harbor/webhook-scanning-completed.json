@@ -25,7 +25,13 @@
                 "High": 2,
                 "Critical": 1
               }
-            }
+            },
+            "scanner": {
+              "name": "Trivy",
+              "vendor": "Aqua Security",
+              "version": "v0.76.2"
+            },
+            "complete_percent": 100
           }
         }
       }
@@ -35,6 +41,9 @@
       "namespace": "library",
       "repo_full_name": "library/ubuntu",
       "repo_type": "docker"
+    },
+    "scan": {
+      "scan_type": "vulnerability"
     }
   }
 }

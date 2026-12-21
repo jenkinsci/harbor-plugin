@@ -26,6 +26,7 @@ jobs:
       HARBOR_VERSION: v2.15.5
       HARBOR_HOST: harbor.example.com
       HARBOR_PROJECT: beijing
+      E2E_NETWORK: harbor-e2e
     steps:
       - uses: actions/checkout@v4
 
@@ -38,36 +39,46 @@ jobs:
       - name: Build plugin
         run: mvn -B -ntp package -DskipTests
 
-      - name: Prepare host (registry hostname + docker insecure-registries)
+      - name: Prepare Docker network (portable DNS for ${HARBOR_HOST})
         run: |
-          echo "127.0.0.1 ${HARBOR_HOST}" | sudo tee -a /etc/hosts >/dev/null
-          if [ -f /etc/docker/daemon.json ]; then
-            sudo jq --arg r "${HARBOR_HOST}" \
-              '.["insecure-registries"] = ((.["insecure-registries"] // []) + [$r] | unique)' \
-              /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json >/dev/null
-          else
-            echo "{\"insecure-registries\": [\"${HARBOR_HOST}\"]}" | sudo tee /etc/docker/daemon.json >/dev/null
-          fi
-          sudo systemctl restart docker
-          sudo sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done'
+          # A user-defined bridge network gives every attached container Docker's
+          # embedded-DNS name resolution. Harbor's nginx container joins with
+          # --network-alias ${HARBOR_HOST}, so container-to-container traffic
+          # resolves identically on any Docker host (local colima/Docker Desktop
+          # and GitHub runners).
+          docker network create ${E2E_NETWORK} 2>/dev/null || true
 
       - name: Install Harbor
         run: |
           curl -sSL -o harbor.tgz \
-            "https://github.com/goharbor/harbor/releases/download/${HARBOR_VERSION}/harbor-offline-installer-${HARBOR_VERSION}.tgz"
+            "https://github.com/goharbor/harbor/releases/download/${HARBOR_VERSION}/harbor-offline-installer-v${HARBOR_VERSION#v}.tgz"
           tar xzf harbor.tgz
           cd harbor
-          # self-signed certificate for the registry hostname
+          # self-signed certificate for the registry hostname; modern TLS clients
+          # require SANs, so include subjectAltName alongside the CN
           openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
-            -keyout harbor.key -out harbor.crt -subj "/CN=${HARBOR_HOST}"
+            -keyout harbor.key -out harbor.crt -subj "/CN=${HARBOR_HOST}" \
+            -addext "subjectAltName=DNS:${HARBOR_HOST}"
+          # Host-level resolution and CA trust for the Docker daemon: docker login/push
+          # is executed by the host daemon, which resolves registry hostnames with the
+          # host resolver and verifies TLS against the system trust store. Containers
+          # on ${E2E_NETWORK} use Docker's embedded DNS instead.
+          echo "127.0.0.1 ${HARBOR_HOST}" | sudo tee -a /etc/hosts >/dev/null
+          sudo cp harbor.crt /usr/local/share/ca-certificates/harbor.crt
+          sudo update-ca-certificates
+          sudo systemctl restart docker
+          sudo sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done'
           sed -e "s|^hostname:.*|hostname: ${HARBOR_HOST}|" \
               -e "s|^certificate:.*|certificate: ${PWD}/harbor.crt|" \
-              -e "s|^key:.*|key: ${PWD}/harbor.key|" \
+              -e "s|^  private_key:.*|  private_key: ${PWD}/harbor.key|" \
               harbor.yml.tmpl > harbor.yml
           ./install.sh --with-trivy
-          status=""
+          # attach Harbor's nginx to the shared network under the registry hostname
+          docker network connect --alias ${HARBOR_HOST} ${E2E_NETWORK} nginx
+          # probe Harbor through the shared network (Docker embedded DNS)
           for _ in $(seq 1 60); do
-            status=$(curl -sk "https://${HARBOR_HOST}/api/v2.0/health" | jq -r '.status // empty' 2>/dev/null) || true
+            status=$(docker run --rm --network ${E2E_NETWORK} curlimages/curl:latest \
+              -sk "https://${HARBOR_HOST}:8443/api/v2.0/health" 2>/dev/null | jq -r '.status // empty' 2>/dev/null) || true
             [ "${status}" = "healthy" ] && break
             sleep 10
           done
@@ -78,33 +89,50 @@ jobs:
 
       - name: Create Harbor project and webhook
         run: |
-          curl -sfk -u admin:Harbor12345 -X POST "https://${HARBOR_HOST}/api/v2.0/projects" \
+          # all curl calls to the Harbor API run on the shared network so the
+          # registry hostname resolves via Docker's embedded DNS. On GitHub
+          # runners Harbor's nginx publishes 443:8443 on the host, so plain
+          # https://host works; on colima the VM isolates container ports, so
+          # use the container-internal 8443 variant consistently.
+          harbor_curl() {
+            docker run --rm --network ${E2E_NETWORK} curlimages/curl:latest "$@"
+          }
+          harbor_curl -sfk -u admin:Harbor12345 -X POST "https://${HARBOR_HOST}:8443/api/v2.0/projects" \
             -H 'Content-Type: application/json' \
-            -d "{\"project_name\": \"${HARBOR_PROJECT}\", \"public\": true}"
-          # The webhook target resolves the Jenkins container by name over Harbor's
-          # compose network (connected in the "Start Jenkins" step).
-          curl -sfk -u admin:Harbor12345 \
-            -X POST "https://${HARBOR_HOST}/api/v2.0/projects/${HARBOR_PROJECT}/webhook/policies" \
+            -d "{\"project_name\": \"${HARBOR_PROJECT}\", \"metadata\": {\"public\": \"true\", \"auto_scan\": \"true\"}}"
+          # auto_scan triggers a Trivy scan on push; its completion emits the webhook
+          # that resumes the paused pipeline. The webhook target resolves the Jenkins
+          # container by network alias too. The "?..." query keeps the trailing slash
+          # that the plugin's CSRF exemption requires: Harbor strips a trailing slash
+          # from a bare URL, and Stapler redirects a POST to the slashless path with a
+          # 302 that Harbor's webhook client (which does not follow redirects) rejects.
+          harbor_curl -sfk -u admin:Harbor12345 \
+            -X POST "https://${HARBOR_HOST}:8443/api/v2.0/projects/${HARBOR_PROJECT}/webhook/policies" \
             -H 'Content-Type: application/json' \
-            -d '{"name": "jenkins-e2e", "enabled": true, "event_types": ["SCANNING_COMPLETED"], "targets": [{"name": "jenkins-e2e", "type": "http", "address": "http://jenkins-e2e:8080/harbor-webhook/"}]}'
+            -d '{"name": "jenkins-e2e", "enabled": true, "event_types": ["SCANNING_COMPLETED"], "targets": [{"name": "jenkins-e2e", "type": "http", "address": "http://jenkins-e2e:8080/harbor-webhook/?e2e=1", "payload_format": "Default"}]}'
 
       - name: Build e2e Jenkins image
         run: |
           mkdir -p target/e2e
-          cp target/harbor-*.hpi target/e2e/harbor.hpi
+          cp target/harbor.hpi target/e2e/harbor.hpi
           docker build -t harbor-e2e-jenkins -f src/test/pipeline/jenkins.Dockerfile target/e2e
 
       - name: Start Jenkins
         run: |
           mkdir -p "${HOME}/e2e-jenkins-home"
+          # Mount the local fixture directory into the container so the pipeline and
+          # its Dockerfile under test are always this repository's, not a remote branch's.
           docker run -d --name jenkins-e2e -u root -p 8080:8080 \
-            -e E2E_GIT_REPOSITORY="https://github.com/${GITHUB_REPOSITORY}.git" \
-            -e E2E_BRANCH="${GITHUB_REF_NAME}" \
+            --network ${E2E_NETWORK} \
+            --network-alias jenkins-e2e \
+            --add-host "${HARBOR_HOST}:host-gateway" \
+            -e E2E_FIXTURE_PATH=/var/jenkins_home/e2e-fixture/Jenkinsfile.groovy \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "${HOME}/e2e-jenkins-home:/var/jenkins_home" \
+            -v "${PWD}/src/test/pipeline:/var/jenkins_home/e2e-fixture:ro" \
             harbor-e2e-jenkins
-          # let the Harbor containers resolve the Jenkins container by name
-          HARBOR_NETWORK=$(docker network ls --format '{{.Name}}' | grep -E '^harbor' | head -1)
+          # let Harbor's containers (harbor-core) resolve the Jenkins container for webhooks
+          HARBOR_NETWORK=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' harbor-core | awk '{print $1}')
           docker network connect "${HARBOR_NETWORK}" jenkins-e2e
           for _ in $(seq 1 60); do
             curl -sf http://localhost:8080/login >/dev/null 2>&1 && break
@@ -114,20 +142,25 @@ jobs:
 
       - name: Configure Jenkins (credentials + Harbor server + pipeline job)
         run: |
-          CRUMB=$(curl -s -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
-          curl -sf -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" \
+          # the sample pipeline builds from dir("src/test/pipeline") inside the job
+          # workspace; copy the mounted fixture there (no SCM checkout is configured)
+          docker exec jenkins-e2e sh -c 'mkdir -p /var/jenkins_home/workspace/e2e/src/test/pipeline && cp -a /var/jenkins_home/e2e-fixture/. /var/jenkins_home/workspace/e2e/src/test/pipeline/'
+          PASS=$(docker exec jenkins-e2e cat /var/jenkins_home/secrets/initialAdminPassword)
+          CRUMB=$(curl -s -u "admin:${PASS}" -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
+          curl -sf -u "admin:${PASS}" -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" \
             --data-urlencode script@src/test/pipeline/e2e-configure.groovy \
             http://localhost:8080/scriptText
 
       - name: Run the sample pipeline and assert
         run: |
-          CRUMB=$(curl -s -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
-          curl -sf -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" -X POST \
+          PASS=$(docker exec jenkins-e2e cat /var/jenkins_home/secrets/initialAdminPassword)
+          CRUMB=$(curl -s -u "admin:${PASS}" -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
+          curl -sf -u "admin:${PASS}" -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" -X POST \
             http://localhost:8080/job/e2e/build
           result=""
           for _ in $(seq 1 240); do
             sleep 10
-            json=$(curl -s -b /tmp/cookies \
+            json=$(curl -s -u "admin:${PASS}" -b /tmp/cookies \
               "http://localhost:8080/job/e2e/lastBuild/api/json?tree=building,result" || true)
             building=$(jq -r '.building // empty' <<<"${json}" 2>/dev/null) || true
             if [ "${building}" = "false" ]; then
@@ -140,7 +173,7 @@ jobs:
             exit 1
           fi
           echo "pipeline result: ${result}"
-          console=$(curl -s -b /tmp/cookies http://localhost:8080/job/e2e/lastBuild/consoleText)
+          console=$(curl -s -u "admin:${PASS}" -b /tmp/cookies http://localhost:8080/job/e2e/lastBuild/consoleText)
           echo "${console}"
           # the scan must have completed and its severity reached the pipeline
           grep -q "scan completed. Severity is" <<<"${console}" || {

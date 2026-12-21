@@ -1,0 +1,20 @@
+<div>
+    <p>
+        Wait for a Harbor image vulnerability scan to complete and fail or continue the Pipeline
+        based on the effective acceptable severity threshold.
+    </p>
+    <pre>
+node("node1") {
+    sh """
+        docker build -t harbor.example.com/beijing/hello-world:latest .
+        docker push harbor.example.com/beijing/hello-world:latest
+    """
+    waitForHarborWebHook server: 'Harbor',
+        credentialsId: 'harbor-robot-account',
+        fullImageName: 'harbor.example.com/beijing/hello-world:latest',
+        severity: 'High',
+        timeout: '30m',
+        abortPipeline: true
+}
+    </pre>
+</div>

@@ -2,6 +2,7 @@ package io.jenkins.plugins.harbor.client;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -13,6 +14,7 @@ import io.jenkins.plugins.harbor.client.models.Artifact;
 import io.jenkins.plugins.harbor.client.models.NativeReportSummary;
 import io.jenkins.plugins.harbor.client.models.Repository;
 import io.jenkins.plugins.harbor.client.models.Severity;
+import io.jenkins.plugins.harbor.client.models.VulnerabilityReport;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -145,7 +147,69 @@ public class HarborClientImplTest {
         HarborRequestException exception = assertThrows(HarborRequestException.class, () -> client(false)
                 .getArtifact("library", "ubuntu", "sha256:missing", null));
         assertEquals(404, exception.getHttpCode());
-        assertTrue(exception.getMessage().contains("artifact not found"));
+        assertTrue(exception.getMessage().contains("404"));
+        assertFalse(exception.getMessage().contains("artifact not found"));
+    }
+
+    @Test
+    public void getArtifactParsesAdditionLinksAndLegacyMimeOverview() throws Exception {
+        String body = "{\"id\":1,\"digest\":\"sha256:a1b2c3\","
+                + "\"addition_links\":{\"vulnerabilities\":{\"href\":\"/api/v2.0/projects/library/"
+                + "repositories/ubuntu/artifacts/sha256:a1b2c3/additions/vulnerabilities\","
+                + "\"absolute\":false}},"
+                + "\"scan_overview\":{\"application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0\":"
+                + "{\"scan_status\":\"Success\",\"severity\":\"Low\"}}}";
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(body));
+
+        Artifact artifact = client(false).getArtifact("library", "ubuntu", "sha256:a1b2c3", null);
+        assertTrue(artifact.getAdditionLinks().containsKey("vulnerabilities"));
+        NativeReportSummary summary =
+                artifact.getScanOverview().get("application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0");
+        assertEquals(Severity.Low, summary.getSeverity());
+    }
+
+    @Test
+    public void getVulnerabilitiesAdditionRequestsAndParsesPreferredReport() throws Exception {
+        String report = "{\"application/vnd.security.vulnerability.report; version=1.1\":{"
+                + "\"severity\":\"High\",\"scanner\":{\"name\":\"Trivy\",\"vendor\":\"Aqua\","
+                + "\"version\":\"v0.76.2\"},\"vulnerabilities\":[{\"id\":\"CVE-2024-0001\","
+                + "\"package\":\"openssl\",\"version\":\"1.0\",\"fix_version\":\"1.1\","
+                + "\"severity\":\"High\",\"description\":\"test\","
+                + "\"links\":[\"https://example.com/CVE-2024-0001\"]}]}}";
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(report));
+
+        VulnerabilityReport parsed = client(false).getVulnerabilitiesAddition("library", "ubuntu", "sha256:a1b2c3");
+
+        assertEquals(Severity.High, parsed.getSeverity());
+        assertEquals("Trivy", parsed.getScanner().getName());
+        assertEquals(1, parsed.getVulnerabilities().size());
+        assertEquals("CVE-2024-0001", parsed.getVulnerabilities().get(0).getId());
+        assertEquals("openssl", parsed.getVulnerabilities().get(0).getPackageName());
+        assertEquals("1.1", parsed.getVulnerabilities().get(0).getFixVersion());
+
+        RecordedRequest request = server.takeRequest();
+        assertEquals(
+                "/api/v2.0/projects/library/repositories/ubuntu/artifacts/sha256%3Aa1b2c3/additions/vulnerabilities",
+                request.getPath());
+        assertTrue(request.getHeader("X-Accept-Vulnerabilities").contains("version=1.1"));
+    }
+
+    @Test
+    public void getVulnerabilitiesAdditionFallsBackToLegacyMime() throws Exception {
+        String report = "{\"application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0\":{"
+                + "\"severity\":\"Low\",\"vulnerabilities\":[]}}";
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(report));
+
+        VulnerabilityReport parsed = client(false).getVulnerabilitiesAddition("library", "ubuntu", "sha256:a1b2c3");
+        assertEquals(Severity.Low, parsed.getSeverity());
+        assertTrue(parsed.getVulnerabilities().isEmpty());
+    }
+
+    @Test
+    public void getVulnerabilitiesAdditionRejectsInvalidJson() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("not json"));
+        assertThrows(io.jenkins.plugins.harbor.HarborException.class, () -> client(false)
+                .getVulnerabilitiesAddition("library", "ubuntu", "sha256:a1b2c3"));
     }
 
     @Test

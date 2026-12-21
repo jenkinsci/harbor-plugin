@@ -3,22 +3,25 @@ package io.jenkins.plugins.harbor.client;
 import edu.umd.cs.findbugs.annotations.Nullable;
 import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.client.models.Artifact;
-import io.jenkins.plugins.harbor.client.models.NativeReportSummary;
 import io.jenkins.plugins.harbor.client.models.Repository;
+import io.jenkins.plugins.harbor.client.models.VulnerabilityReport;
 import java.io.IOException;
 import java.util.Map;
 
 public interface HarborClient {
     /**
-     * Get the vulnerabilities addition of the specific artifact
+     * Get the vulnerabilities addition of the specific artifact.
      * <p>
-     * Get the vulnerabilities addition of the artifact specified by the reference under the project and repository.
+     * Returns the full vulnerability report (including individual findings) for the artifact
+     * specified by the reference under the project and repository.
      *
      * @param projectName    The project name of Harbor
-     * @param repositoryName The name of
+     * @param repositoryName The repository name of Harbor
      * @param reference      The reference can be digest or tag.
+     * @return the preferred vulnerability report, or {@code null} when Harbor returned no report
      */
-    NativeReportSummary getVulnerabilitiesAddition(String projectName, String repositoryName, String reference);
+    VulnerabilityReport getVulnerabilitiesAddition(String projectName, String repositoryName, String reference)
+            throws IOException;
 
     /**
      * Ping Harbor to check if it's alive.

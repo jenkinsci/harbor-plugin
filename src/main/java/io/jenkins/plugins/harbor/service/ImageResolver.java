@@ -1,0 +1,185 @@
+package io.jenkins.plugins.harbor.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import hudson.EnvVars;
+import hudson.Launcher;
+import hudson.model.Run;
+import hudson.util.ArgumentListBuilder;
+import io.jenkins.plugins.harbor.HarborException;
+import io.jenkins.plugins.harbor.domain.ExecutableImage;
+import io.jenkins.plugins.harbor.steps.ImageInfoExtractionException;
+import io.jenkins.plugins.harbor.util.JsonParser;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Resolves the built container image reference and digest from an explicit full image name
+ * (using {@code docker inspect}) or from recent build console output.
+ */
+public class ImageResolver {
+    public static final int MAX_LOG_LINES = 1000;
+    private static final Pattern BUILD_IMAGE_NAME_PATTERN = Pattern.compile("#\\d+ naming to (\\S+) .*done");
+    private static final Pattern BUILD_IMAGE_DIGEST_PATTERN =
+            Pattern.compile("(\\d+): digest: (sha256:[a-f0-9]+) size: (\\d+)");
+
+    public ExecutableImage resolve(String fullImageName, Run<?, ?> run, Launcher launcher, EnvVars env)
+            throws IOException, InterruptedException {
+        String imageName = fullImageName == null ? null : fullImageName.trim();
+        String digest = null;
+        if (imageName == null || imageName.isEmpty()) {
+            ExecutableImage parsed = parseConsoleLines(run.getLog(MAX_LOG_LINES));
+            if (parsed == null) {
+                throw new ImageInfoExtractionException(
+                        "Failed to extract image name or digest from the build console output. " + "Image not found.");
+            }
+            return parsed;
+        }
+
+        if (imageName.contains("@")) {
+            // Digest reference: no docker inspect required.
+            return ExecutableImage.parse(imageName, null);
+        }
+
+        digest = getDigestByFullImageName(launcher, env, imageName);
+        if (digest == null || digest.isEmpty()) {
+            throw new ImageInfoExtractionException(String.format(
+                    "Failed to extract image name(%s) or digest(%s). Image not found.", imageName, digest));
+        }
+        return ExecutableImage.parse(imageName, digest);
+    }
+
+    /**
+     * Parse the last BuildKit image name/digest pair from console lines. Intended for pure unit tests.
+     */
+    public static ExecutableImage parseConsoleLines(List<String> lines) {
+        if (lines == null) {
+            return null;
+        }
+        String foundImageName = null;
+        String foundImageDigest = null;
+        for (String line : lines) {
+            if (line == null) {
+                continue;
+            }
+            Matcher nameMatcher = BUILD_IMAGE_NAME_PATTERN.matcher(line);
+            Matcher digestMatcher = BUILD_IMAGE_DIGEST_PATTERN.matcher(line);
+            if (nameMatcher.find()) {
+                foundImageName = nameMatcher.group(1);
+            }
+            if (digestMatcher.find()) {
+                foundImageDigest = digestMatcher.group(2);
+            }
+        }
+        if (foundImageName == null || foundImageDigest == null) {
+            return null;
+        }
+        return ExecutableImage.parse(foundImageName, foundImageDigest);
+    }
+
+    public String getDigestByFullImageName(Launcher launcher, EnvVars env, String fullImageName) {
+        ArgumentListBuilder argumentListBuilder = new ArgumentListBuilder();
+        argumentListBuilder.add("docker", "inspect", "-f", "{{.RepoDigests}}", fullImageName);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ByteArrayOutputStream error = new ByteArrayOutputStream();
+
+        try {
+            int status = launcher.launch()
+                    .cmds(argumentListBuilder)
+                    .envs(env)
+                    .quiet(true)
+                    .stdout(output)
+                    .stderr(error)
+                    .start()
+                    .join();
+            if (status == 0) {
+                return parseDockerInspectRepoDigests(
+                        output.toString(Charset.defaultCharset().name()), fullImageName);
+            }
+            throw new HarborException(
+                    String.format("Run docker inspect failed with exit code %d, unable to get image digest.", status));
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new HarborException("Run command error, Unable to get command execution results", e);
+        }
+    }
+
+    /**
+     * Parse {@code docker inspect -f '{{.RepoDigests}}'} output. Handles both JSON-encoded arrays
+     * (from {@code {{json .RepoDigests}}}) and the plain Go template representation.
+     */
+    public static String parseDockerInspectRepoDigests(String output, String fullImageName) {
+        String trimmed = output == null ? "" : output.trim();
+        if (trimmed.isEmpty()) {
+            throw new HarborException("Unable to get matching image digest. repoDigests is empty.");
+        }
+        List<String> entries = parseEntries(trimmed);
+        String expectedRepository = repositoryOf(fullImageName);
+        for (String entry : entries) {
+            int at = entry.lastIndexOf('@');
+            if (at <= 0 || at == entry.length() - 1) {
+                continue;
+            }
+            String repository = entry.substring(0, at).trim();
+            String digest = entry.substring(at + 1).trim();
+            if (repository.equals(expectedRepository)) {
+                return digest;
+            }
+        }
+        throw new HarborException(String.format(
+                "Unable to get matching image digest for '%s'. repoDigests: %s",
+                expectedRepository, abbreviate(trimmed)));
+    }
+
+    private static List<String> parseEntries(String trimmed) {
+        List<String> entries = new ArrayList<>();
+        if (trimmed.startsWith("[")) {
+            try {
+                String[] parsed = JsonParser.toJava(trimmed, String[].class);
+                for (String value : parsed) {
+                    if (value != null && !value.trim().isEmpty()) {
+                        entries.add(value.trim());
+                    }
+                }
+                return entries;
+            } catch (JsonProcessingException ignored) {
+                // Fall back to Go template output such as [repo@sha256:... repo2@sha256:...]
+            }
+        }
+        String content = trimmed;
+        if (content.startsWith("[") && content.endsWith("]")) {
+            content = content.substring(1, content.length() - 1);
+        }
+        for (String token : content.split("[,\\s]+")) {
+            String cleaned = token.replace("\"", "").trim();
+            if (!cleaned.isEmpty()) {
+                entries.add(cleaned);
+            }
+        }
+        return entries;
+    }
+
+    private static String repositoryOf(String fullImageName) {
+        String ref = fullImageName == null ? "" : fullImageName.trim();
+        int at = ref.lastIndexOf('@');
+        if (at > 0) {
+            ref = ref.substring(0, at);
+        }
+        int lastSlash = ref.lastIndexOf('/');
+        int lastColon = ref.lastIndexOf(':');
+        if (lastColon > lastSlash) {
+            ref = ref.substring(0, lastColon);
+        }
+        return ref;
+    }
+
+    private static String abbreviate(String value) {
+        return value.length() <= 200 ? value : value.substring(0, 200) + "...";
+    }
+}

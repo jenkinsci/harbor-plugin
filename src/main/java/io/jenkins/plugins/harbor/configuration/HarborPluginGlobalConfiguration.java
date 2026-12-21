@@ -1,20 +1,30 @@
 package io.jenkins.plugins.harbor.configuration;
 
 import hudson.Extension;
+import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.HarborException;
+import io.jenkins.plugins.harbor.client.models.Severity;
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Logger;
 import jenkins.model.GlobalConfiguration;
+import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
 import org.apache.commons.lang.StringUtils;
+import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.StaplerRequest;
 
 @Extension
 public class HarborPluginGlobalConfiguration extends GlobalConfiguration implements Serializable {
+    private static final long serialVersionUID = 1L;
     private static final Logger logger = Logger.getLogger(HarborPluginGlobalConfiguration.class.getName());
 
     private List<HarborServer> servers;
+    private Severity severity = Severity.High;
 
     public HarborPluginGlobalConfiguration() {
         load();
@@ -25,24 +35,79 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
     }
 
     public static HarborServer getHarborServerByName(String name) {
+        if (StringUtils.isBlank(name)) {
+            throw new HarborException("The Harbor Server Name Is Invalid: server name is empty");
+        }
         return get().getServers().stream()
-                .filter(harborServer -> StringUtils.equals(name, harborServer.getName()))
+                .filter(harborServer -> harborServer != null && StringUtils.equals(name, harborServer.getName()))
                 .findFirst()
-                .orElseThrow(() -> new HarborException("The Harbor Server Name Is Invalid"));
+                .orElseThrow(() -> new HarborException("The Harbor Server Name Is Invalid: " + name));
     }
 
+    /**
+     * @return configured Harbor servers, never {@code null}
+     */
     public List<HarborServer> getServers() {
-        return servers;
+        if (servers == null) {
+            return Collections.emptyList();
+        }
+        return Collections.unmodifiableList(servers);
     }
 
     public void setServers(List<HarborServer> servers) {
-        this.servers = servers;
+        this.servers = servers == null ? new ArrayList<>() : new ArrayList<>(servers);
+    }
+
+    /**
+     * Global acceptable severity threshold used when neither the Pipeline step nor the Harbor server
+     * overrides it. Defaults to {@link Severity#High}.
+     */
+    public Severity getSeverity() {
+        return severity == null ? Severity.High : severity;
+    }
+
+    public void setSeverity(Severity severity) {
+        this.severity = severity == null ? Severity.High : severity;
     }
 
     @Override
     public boolean configure(StaplerRequest req, JSONObject json) throws FormException {
         req.bindJSON(this, json);
+        validateServers();
         save();
         return true;
+    }
+
+    private void validateServers() throws FormException {
+        Set<String> names = new HashSet<>();
+        for (HarborServer server : getServers()) {
+            if (server == null) {
+                throw new FormException("Harbor server configuration must not be null.", "servers");
+            }
+            String name = server.getName() == null ? "" : server.getName().trim();
+            if (name.isEmpty()) {
+                throw new FormException("Harbor server name is required.", "servers");
+            }
+            if (!names.add(name)) {
+                throw new FormException("Duplicate Harbor server name: " + name, "servers");
+            }
+            if (server.getBaseUrl() == null || server.getBaseUrl().trim().isEmpty()) {
+                throw new FormException("Harbor server base URL is required for " + name + ".", "servers");
+            }
+        }
+    }
+
+    @SuppressWarnings("unused")
+    public ListBoxModel doFillSeverityItems(@QueryParameter String severity) {
+        ListBoxModel items = new ListBoxModel();
+        if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            return items;
+        }
+        items.add(Severity.Critical.getSeverity(), Severity.Critical.getSeverity());
+        items.add(Severity.High.getSeverity(), Severity.High.getSeverity());
+        items.add(Severity.Medium.getSeverity(), Severity.Medium.getSeverity());
+        items.add(Severity.Low.getSeverity(), Severity.Low.getSeverity());
+        items.add(Severity.Negligible.getSeverity(), Severity.Negligible.getSeverity());
+        return items;
     }
 }

@@ -1,0 +1,26 @@
+{
+  "application/vnd.security.vulnerability.report; version=1.1": {
+    "severity": "High",
+    "generated_at": "2024-12-18T07:29:30Z",
+    "scanner": {
+      "name": "Trivy",
+      "vendor": "Aqua Security",
+      "version": "v0.76.2"
+    },
+    "vulnerabilities": [
+      {
+        "id": "CVE-2024-0001",
+        "package": "openssl",
+        "version": "1.0.0",
+        "fix_version": "1.0.1",
+        "severity": "High",
+        "description": "Example OpenSSL vulnerability",
+        "links": ["https://example.com/CVE-2024-0001"],
+        "preferred_cvss": {
+          "score_v3": 7.5,
+          "vector_v3": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+        }
+      }
+    ]
+  }
+}

@@ -1,11 +1,17 @@
 # End-to-end test: real Harbor + the sample pipeline from src/test/pipeline/.
 #
 # Installs a pinned Harbor release on the runner, builds a Jenkins image containing
-# the plugin under test, runs src/test/pipeline/Jenkinsfile.groovy against Harbor,
-# and asserts the scan result travels back through the webhook into the build.
+# the plugin under test, runs the sample pipelines in src/test/pipeline/ against
+# Harbor, and asserts:
+# - webhook authentication succeeds with the configured shared secret,
+# - the threshold failure path aborts the build,
+# - the below-threshold success path passes,
+# - the Harbor scan report JSON/SARIF endpoints are readable.
 #
-# Manual trigger only: the full Harbor stack is heavy (~15-25 min). Run it when
-# changing pipeline-facing behavior, the Harbor client, or before a release.
+# Manual trigger only: the full Harbor stack is heavy (~15-25 min per matrix entry).
+# Run it when changing pipeline-facing behavior, the Harbor client, or before a release.
+# Add a new Harbor version by adding one entry to strategy.matrix below and to the
+# compatibility matrix in README.md after it has been verified.
 name: E2E
 
 on:
@@ -15,18 +21,29 @@ permissions:
   contents: read
 
 concurrency:
-  group: e2e
+  group: e2e-${{ matrix.harbor-version }}
   cancel-in-progress: false
 
 jobs:
   e2e:
+    name: e2e (${{ matrix.harbor-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pinned patch versions; update README.md compatibility matrix after verification.
+        harbor-version:
+          - v2.13.6
+          - v2.14.6
+          - v2.15.5
+          - v2.16.0
     env:
-      HARBOR_VERSION: v2.15.5
+      HARBOR_VERSION: ${{ matrix.harbor-version }}
       HARBOR_HOST: harbor.example.com
       HARBOR_PROJECT: beijing
-      E2E_NETWORK: harbor-e2e
+      E2E_NETWORK: harbor-e2e-${{ matrix.harbor-version }}
+      E2E_WEBHOOK_SECRET: e2e-webhook-secret
     steps:
       - uses: actions/checkout@v4
 
@@ -88,6 +105,8 @@ jobs:
           fi
 
       - name: Create Harbor project and webhook
+        env:
+          E2E_WEBHOOK_SECRET: ${{ env.E2E_WEBHOOK_SECRET }}
         run: |
           # all curl calls to the Harbor API run on the shared network so the
           # registry hostname resolves via Docker's embedded DNS. On GitHub
@@ -106,10 +125,11 @@ jobs:
           # that the plugin's CSRF exemption requires: Harbor strips a trailing slash
           # from a bare URL, and Stapler redirects a POST to the slashless path with a
           # 302 that Harbor's webhook client (which does not follow redirects) rejects.
+          # Harbor sends the configured auth_header verbatim as the HTTP Authorization header.
           harbor_curl -sfk -u admin:Harbor12345 \
             -X POST "https://${HARBOR_HOST}:8443/api/v2.0/projects/${HARBOR_PROJECT}/webhook/policies" \
             -H 'Content-Type: application/json' \
-            -d '{"name": "jenkins-e2e", "enabled": true, "event_types": ["SCANNING_COMPLETED"], "targets": [{"name": "jenkins-e2e", "type": "http", "address": "http://jenkins-e2e:8080/harbor-webhook/?e2e=1", "payload_format": "Default"}]}'
+            -d "{\"name\": \"jenkins-e2e\", \"enabled\": true, \"event_types\": [\"SCANNING_COMPLETED\"], \"targets\": [{\"name\": \"jenkins-e2e\", \"type\": \"http\", \"address\": \"http://jenkins-e2e:8080/harbor-webhook/?e2e=1\", \"payload_format\": \"Default\", \"auth_header\": \"Bearer ${E2E_WEBHOOK_SECRET}\"}]}"
 
       - name: Build e2e Jenkins image
         run: |
@@ -127,6 +147,8 @@ jobs:
             --network-alias jenkins-e2e \
             --add-host "${HARBOR_HOST}:host-gateway" \
             -e E2E_FIXTURE_PATH=/var/jenkins_home/e2e-fixture/Jenkinsfile.groovy \
+            -e E2E_SUCCESS_FIXTURE_PATH=/var/jenkins_home/e2e-fixture/Jenkinsfile.success.groovy \
+            -e E2E_WEBHOOK_SECRET=${E2E_WEBHOOK_SECRET} \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "${HOME}/e2e-jenkins-home:/var/jenkins_home" \
             -v "${PWD}/src/test/pipeline:/var/jenkins_home/e2e-fixture:ro" \
@@ -144,49 +166,104 @@ jobs:
         run: |
           # the sample pipeline builds from dir("src/test/pipeline") inside the job
           # workspace; copy the mounted fixture there (no SCM checkout is configured)
-          docker exec jenkins-e2e sh -c 'mkdir -p /var/jenkins_home/workspace/e2e/src/test/pipeline && cp -a /var/jenkins_home/e2e-fixture/. /var/jenkins_home/workspace/e2e/src/test/pipeline/'
+          docker exec jenkins-e2e sh -c 'for job in e2e e2e-success; do mkdir -p /var/jenkins_home/workspace/${job}/src/test/pipeline && cp -a /var/jenkins_home/e2e-fixture/. /var/jenkins_home/workspace/${job}/src/test/pipeline/; done'
           PASS=$(docker exec jenkins-e2e cat /var/jenkins_home/secrets/initialAdminPassword)
           CRUMB=$(curl -s -u "admin:${PASS}" -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
           curl -sf -u "admin:${PASS}" -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" \
             --data-urlencode script@src/test/pipeline/e2e-configure.groovy \
             http://localhost:8080/scriptText
 
-      - name: Run the sample pipeline and assert
+      - name: Run the sample pipelines and assert reports
         run: |
           PASS=$(docker exec jenkins-e2e cat /var/jenkins_home/secrets/initialAdminPassword)
           CRUMB=$(curl -s -u "admin:${PASS}" -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
-          curl -sf -u "admin:${PASS}" -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" -X POST \
-            http://localhost:8080/job/e2e/build
-          result=""
-          for _ in $(seq 1 240); do
-            sleep 10
-            json=$(curl -s -u "admin:${PASS}" -b /tmp/cookies \
-              "http://localhost:8080/job/e2e/lastBuild/api/json?tree=building,result" || true)
-            building=$(jq -r '.building // empty' <<<"${json}" 2>/dev/null) || true
-            if [ "${building}" = "false" ]; then
-              result=$(jq -r '.result' <<<"${json}")
-              break
+          mkdir -p e2e-artifacts
+
+          wait_for_job() {
+            local job="$1"
+            curl -sf -u "admin:${PASS}" -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" -X POST \
+              "http://localhost:8080/job/${job}/build" >/dev/null
+            local result=""
+            for _ in $(seq 1 240); do
+              sleep 10
+              local json
+              json=$(curl -s -u "admin:${PASS}" -b /tmp/cookies \
+                "http://localhost:8080/job/${job}/lastBuild/api/json?tree=building,result" || true)
+              local building
+              building=$(jq -r '.building // empty' <<<"${json}" 2>/dev/null) || true
+              if [ "${building}" = "false" ]; then
+                result=$(jq -r '.result' <<<"${json}")
+                break
+              fi
+            done
+            if [ -z "${result}" ]; then
+              echo "${job}: pipeline did not finish in time (stuck paused? webhook never delivered?)"
+              exit 1
             fi
-          done
-          if [ -z "${result}" ]; then
-            echo "pipeline did not finish in time (stuck paused? webhook never delivered?)"
-            exit 1
-          fi
-          echo "pipeline result: ${result}"
-          console=$(curl -s -u "admin:${PASS}" -b /tmp/cookies http://localhost:8080/job/e2e/lastBuild/consoleText)
-          echo "${console}"
-          # the scan must have completed and its severity reached the pipeline
-          grep -q "scan completed. Severity is" <<<"${console}" || {
-            echo "webhook-driven scan result never reached the pipeline"
+            echo "${job} result: ${result}"
+            echo "${result}"
+          }
+
+          # Failure path: nginx:1.14 carries >= Medium vulnerabilities; fixture uses
+          # severity: Medium + abortPipeline: true.
+          failure_result=$(wait_for_job e2e | tail -n 1)
+          failure_console=$(curl -s -u "admin:${PASS}" -b /tmp/cookies http://localhost:8080/job/e2e/lastBuild/consoleText)
+          echo "${failure_console}"
+          grep -q "scan completed. Severity is" <<<"${failure_console}" || {
+            echo "e2e: webhook-driven scan result never reached the pipeline"
             exit 1
           }
-          # the sample image (nginx:1.14) always carries >= Medium vulnerabilities,
-          # and the fixture sets severity: Medium + abortPipeline: true
-          [ "${result}" = "FAILURE" ] || { echo "expected FAILURE, got ${result}"; exit 1; }
-          grep -q "Pipeline aborted due to severity failure" <<<"${console}" || {
-            echo "expected the pipeline to abort on severity failure"
+          [ "${failure_result}" = "FAILURE" ] || { echo "e2e: expected FAILURE, got ${failure_result}"; exit 1; }
+          grep -q "Pipeline aborted due to severity failure" <<<"${failure_console}" || {
+            echo "e2e: expected the pipeline to abort on severity failure"
             exit 1
           }
+          curl -sf -u "admin:${PASS}" -b /tmp/cookies \
+            "http://localhost:8080/job/e2e/lastBuild/harbor-scan-report/json" \
+            -o e2e-artifacts/e2e-failure-scan-report.json
+          curl -sf -u "admin:${PASS}" -b /tmp/cookies \
+            "http://localhost:8080/job/e2e/lastBuild/harbor-scan-report/sarif" \
+            -o e2e-artifacts/e2e-failure-scan-report.sarif
+          [ "$(jq -r '.decision' e2e-artifacts/e2e-failure-scan-report.json)" = "FAILED" ] || {
+            echo "e2e: expected FAILED decision in scan report"
+            exit 1
+          }
+          [ "$(jq -r '.version' e2e-artifacts/e2e-failure-scan-report.sarif)" = "2.1.0" ] || {
+            echo "e2e: expected SARIF 2.1.0 report"
+            exit 1
+          }
+
+          # Success path: current alpine:3.20 base with threshold High must pass.
+          success_result=$(wait_for_job e2e-success | tail -n 1)
+          success_console=$(curl -s -u "admin:${PASS}" -b /tmp/cookies http://localhost:8080/job/e2e-success/lastBuild/consoleText)
+          echo "${success_console}"
+          grep -q "scan completed. Severity is" <<<"${success_console}" || {
+            echo "e2e-success: webhook-driven scan result never reached the pipeline"
+            exit 1
+          }
+          [ "${success_result}" = "SUCCESS" ] || { echo "e2e-success: expected SUCCESS, got ${success_result}"; exit 1; }
+          curl -sf -u "admin:${PASS}" -b /tmp/cookies \
+            "http://localhost:8080/job/e2e-success/lastBuild/harbor-scan-report/json" \
+            -o e2e-artifacts/e2e-success-scan-report.json
+          curl -sf -u "admin:${PASS}" -b /tmp/cookies \
+            "http://localhost:8080/job/e2e-success/lastBuild/harbor-scan-report/sarif" \
+            -o e2e-artifacts/e2e-success-scan-report.sarif
+          [ "$(jq -r '.decision' e2e-artifacts/e2e-success-scan-report.json)" = "PASSED" ] || {
+            echo "e2e-success: expected PASSED decision in scan report"
+            exit 1
+          }
+          [ "$(jq -r '.version' e2e-artifacts/e2e-success-scan-report.sarif)" = "2.1.0" ] || {
+            echo "e2e-success: expected SARIF 2.1.0 report"
+            exit 1
+          }
+
+      - name: Upload scan reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harbor-e2e-reports-${{ matrix.harbor-version }}
+          path: e2e-artifacts/
+          if-no-files-found: ignore
 
       - name: Diagnostics
         if: failure()

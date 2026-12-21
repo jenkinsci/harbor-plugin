@@ -1,0 +1,10 @@
+<div>
+    Acceptable severity threshold for this pipeline step. Leave empty to use the Harbor server
+    default, falling back to the global Harbor default acceptable severity (defaults to
+    <code>High</code>).
+
+    <p>
+        Precedence: this step setting &gt; Harbor server setting &gt; global setting.
+        <code>None</code> findings always pass; <code>Unknown</code> findings fail safe.
+    </p>
+</div>

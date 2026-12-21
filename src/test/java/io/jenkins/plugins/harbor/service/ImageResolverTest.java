@@ -1,0 +1,63 @@
+package io.jenkins.plugins.harbor.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import io.jenkins.plugins.harbor.HarborException;
+import io.jenkins.plugins.harbor.domain.ExecutableImage;
+import java.util.Arrays;
+import org.junit.jupiter.api.Test;
+
+class ImageResolverTest {
+
+    @Test
+    void parsesLastBuildKitImageAndDigestPair() {
+        ExecutableImage image = ImageResolver.parseConsoleLines(Arrays.asList(
+                "#10 naming to registry.example.com/library/ubuntu:22.04 using cache done",
+                "12345: digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa size: 100",
+                "#12 naming to registry.example.com:8443/team/sub/app:1.0 done",
+                "23456: digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb size: 200"));
+        assertEquals("registry.example.com:8443", image.getRegistry());
+        assertEquals("team", image.getProject());
+        assertEquals("sub/app", image.getRepository());
+        assertEquals("1.0", image.getTag());
+        assertEquals("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", image.getImageDigest());
+    }
+
+    @Test
+    void returnsNullWhenConsoleOutputIsIncomplete() {
+        assertNull(ImageResolver.parseConsoleLines(null));
+        assertNull(ImageResolver.parseConsoleLines(
+                Arrays.asList("#10 naming to registry.example.com/library/ubuntu:22.04 done")));
+        assertNull(ImageResolver.parseConsoleLines(Arrays.asList(
+                "12345: digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa size: 100")));
+    }
+
+    @Test
+    void parsesDockerInspectJsonArray() {
+        String output =
+                "[\"registry.example.com:8443/team/app@sha256:abc\"," + "\"mirror.example.com/team/app@sha256:def\"]";
+        assertEquals(
+                "sha256:abc",
+                ImageResolver.parseDockerInspectRepoDigests(output, "registry.example.com:8443/team/app:1.0"));
+    }
+
+    @Test
+    void parsesDockerInspectGoTemplateOutput() {
+        String output = "[registry.example.com:8443/team/app@sha256:abc mirror.example.com/team/app@sha256:def]";
+        assertEquals(
+                "sha256:def", ImageResolver.parseDockerInspectRepoDigests(output, "mirror.example.com/team/app:1.0"));
+    }
+
+    @Test
+    void rejectsEmptyOrNonMatchingRepoDigests() {
+        assertThrows(
+                HarborException.class,
+                () -> ImageResolver.parseDockerInspectRepoDigests("", "registry.example.com/team/app:1.0"));
+        assertThrows(
+                HarborException.class,
+                () -> ImageResolver.parseDockerInspectRepoDigests(
+                        "[other.example.com/team/app@sha256:abc]", "registry.example.com/team/app:1.0"));
+    }
+}

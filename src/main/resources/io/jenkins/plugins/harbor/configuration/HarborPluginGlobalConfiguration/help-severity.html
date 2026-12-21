@@ -1,0 +1,10 @@
+<div>
+    The default acceptable severity level for Harbor scan results. A scan fails the build when its
+    highest severity is at or above this level (with <code>Unknown</code> treated as a risk).
+    Defaults to <code>High</code>.
+
+    <p>
+        Precedence: Pipeline step <code>severity</code> &gt; Harbor server severity &gt; this global
+        default. <code>None</code> results always pass.
+    </p>
+</div>

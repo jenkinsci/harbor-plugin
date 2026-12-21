@@ -1,66 +1,48 @@
 package io.jenkins.plugins.harbor.steps;
 
+import io.jenkins.plugins.harbor.domain.ExecutableImage;
 import java.io.Serializable;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
+/**
+ * Backward-compatible image wrapper. New code should use {@link ExecutableImage}.
+ */
+@Deprecated
 public class Image implements Serializable {
+    private static final long serialVersionUID = 1L;
     public static final String IMAGE_FORMAT_PATTERN = "([^/]+)/([^/]+)/([^/]+):([^/]+)";
     public static final String IMAGE_DIGEST_FORMAT_PATTERN = "([^/]+)/([^/]+)/([^/]+)@([^/]+)";
-    private final String imageName;
-    private final String imageDigest;
-    private String registry;
-    private String projects;
-    private String repository;
+    private final ExecutableImage delegate;
 
     public Image(String imageName, String imageDigest) {
-        this.imageName = imageName;
-        this.imageDigest = imageDigest;
-        processImageName();
-    }
-
-    private void processImageName() {
-        boolean isDigestRepo = imageName.contains("@");
-        Pattern pattern =
-                isDigestRepo ? Pattern.compile(IMAGE_DIGEST_FORMAT_PATTERN) : Pattern.compile(IMAGE_FORMAT_PATTERN);
-        Matcher matcher = pattern.matcher(imageName);
-        if (matcher.find()) {
-            registry = matcher.group(1);
-            projects = matcher.group(2);
-            repository = matcher.group(3);
-        } else {
-            throw new IllegalArgumentException(
-                    "Image parameter process failed, please enter the correct image format.");
-        }
+        this.delegate = ExecutableImage.parse(imageName, imageDigest);
     }
 
     public String getImageName() {
-        return imageName;
+        return delegate.getImageName();
     }
 
     public String getImageDigest() {
-        return imageDigest;
+        return delegate.getImageDigest();
     }
 
     public String getRegistry() {
-        return registry;
+        return delegate.getRegistry();
     }
 
     public String getProjects() {
-        return projects;
+        return delegate.getProjects();
     }
 
     public String getRepository() {
-        return repository;
+        return delegate.getRepository();
+    }
+
+    public ExecutableImage toExecutableImage() {
+        return delegate;
     }
 
     @Override
     public String toString() {
-        return "Image{" + "imageName='"
-                + imageName + '\'' + ", imageDigest='"
-                + imageDigest + '\'' + ", registry='"
-                + registry + '\'' + ", projects='"
-                + projects + '\'' + ", repository='"
-                + repository + '\'' + '}';
+        return delegate.toString();
     }
 }

@@ -31,7 +31,6 @@ public class Artifact {
     @JsonIgnore
     private String tags;
 
-    @JsonIgnore
     private HashMap<String, AdditionLink> additionLinks;
 
     private String labels;

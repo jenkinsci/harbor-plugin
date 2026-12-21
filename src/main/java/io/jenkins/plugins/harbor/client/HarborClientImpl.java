@@ -2,25 +2,33 @@ package io.jenkins.plugins.harbor.client;
 
 import com.cloudbees.plugins.credentials.common.StandardUsernamePasswordCredentials;
 import com.damnhandy.uri.template.UriTemplate;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import edu.umd.cs.findbugs.annotations.Nullable;
-import hudson.cli.NoCheckTrustManager;
 import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.client.models.Artifact;
-import io.jenkins.plugins.harbor.client.models.NativeReportSummary;
 import io.jenkins.plugins.harbor.client.models.Repository;
+import io.jenkins.plugins.harbor.client.models.VulnerabilityReport;
 import io.jenkins.plugins.harbor.util.HarborConstants;
 import io.jenkins.plugins.harbor.util.JsonParser;
 import io.jenkins.plugins.okhttp.api.JenkinsOkHttpClient;
 import java.io.IOException;
 import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
-import okhttp3.*;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import okhttp3.logging.HttpLoggingInterceptor;
 
 public class HarborClientImpl implements HarborClient {
@@ -33,6 +41,8 @@ public class HarborClientImpl implements HarborClient {
             "/projects/{project_name}/repositories/{repository_name}/artifacts";
     private static final String API_GET_ARTIFACT_PATH =
             "/projects/{project_name}/repositories/{repository_name}/artifacts/{reference}";
+    private static final String API_GET_VULNERABILITY_ADDITION_PATH =
+            "/projects/{project_name}/repositories/{repository_name}/artifacts/{reference}/additions/vulnerabilities";
     private final String baseUrl;
     private final OkHttpClient httpClient;
 
@@ -42,7 +52,11 @@ public class HarborClientImpl implements HarborClient {
             boolean isSkipTlsVerify,
             boolean debugLogging)
             throws NoSuchAlgorithmException, KeyManagementException {
-        this.baseUrl = baseUrl;
+        String normalized = baseUrl == null ? "" : baseUrl.trim();
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        this.baseUrl = normalized;
 
         // Create Http client
         OkHttpClient.Builder httpClientBuilder = JenkinsOkHttpClient.newClientBuilder(new OkHttpClient());
@@ -57,7 +71,7 @@ public class HarborClientImpl implements HarborClient {
         httpClient.connectTimeout(DEFAULT_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         httpClient.readTimeout(DEFAULT_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         httpClient.writeTimeout(DEFAULT_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        httpClient.setRetryOnConnectionFailure$okhttp(true);
+        httpClient.retryOnConnectionFailure(true);
         return httpClient;
     }
 
@@ -66,10 +80,10 @@ public class HarborClientImpl implements HarborClient {
             throws NoSuchAlgorithmException, KeyManagementException {
         if (isSkipTlsVerify) {
             SSLContext sslContext = SSLContext.getInstance("TLS");
-            TrustManager[] trustManagers = new TrustManager[] {new NoCheckTrustManager()};
-            sslContext.init(null, trustManagers, new java.security.SecureRandom());
+            TrustManager[] trustManagers = new TrustManager[] {new TrustAllX509TrustManager()};
+            sslContext.init(null, trustManagers, new SecureRandom());
             httpClient.sslSocketFactory(sslContext.getSocketFactory(), (X509TrustManager) trustManagers[0]);
-            httpClient.setHostnameVerifier$okhttp((hostname, session) -> true);
+            httpClient.hostnameVerifier((hostname, session) -> true);
         }
 
         return httpClient;
@@ -87,8 +101,10 @@ public class HarborClientImpl implements HarborClient {
 
     private OkHttpClient.Builder enableDebugLogging(OkHttpClient.Builder httpClient, boolean debugLogging) {
         if (debugLogging) {
+            // BASIC only logs request line and response status; never log Authorization headers
+            // or request/response bodies (which contain vulnerability details and credentials).
             HttpLoggingInterceptor loggingInterceptor = new HttpLoggingInterceptor();
-            loggingInterceptor.setLevel(HttpLoggingInterceptor.Level.BODY);
+            loggingInterceptor.setLevel(HttpLoggingInterceptor.Level.BASIC);
             httpClient.addInterceptor(loggingInterceptor);
         }
 
@@ -102,7 +118,37 @@ public class HarborClientImpl implements HarborClient {
     }
 
     @Override
-    public NativeReportSummary getVulnerabilitiesAddition(String projectName, String repositoryName, String reference) {
+    public VulnerabilityReport getVulnerabilitiesAddition(String projectName, String repositoryName, String reference)
+            throws IOException {
+        HttpUrl apiUrl = addQueryParameter(
+                UriTemplate.fromTemplate(baseUrl + API_GET_VULNERABILITY_ADDITION_PATH)
+                        .set("project_name", projectName)
+                        .set("repository_name", repositoryName)
+                        .set("reference", reference),
+                null);
+        String body = httpGet(apiUrl);
+        Map<String, VulnerabilityReport> reports;
+        try {
+            reports = JsonParser.toJava(body, new TypeReference<Map<String, VulnerabilityReport>>() {});
+        } catch (JsonProcessingException e) {
+            throw new HarborException("Unable to parse Harbor vulnerability report.", e);
+        }
+        if (reports == null || reports.isEmpty()) {
+            return null;
+        }
+        VulnerabilityReport report = reports.get(HarborConstants.HarborVulnerabilityReportV11MimeType);
+        if (report != null) {
+            return report;
+        }
+        report = reports.get(HarborConstants.HarborVulnReportv1MimeType);
+        if (report != null) {
+            return report;
+        }
+        for (Map.Entry<String, VulnerabilityReport> entry : new TreeMap<>(reports).entrySet()) {
+            if (entry.getValue() != null) {
+                return entry.getValue();
+            }
+        }
         return null;
     }
 
@@ -169,24 +215,35 @@ public class HarborClientImpl implements HarborClient {
                 .url(httpUrl.url())
                 .header("X-Accept-Vulnerabilities", getXAcceptVulnerabilities())
                 .build();
-        Response response = httpClient.newCall(request).execute();
-        ResponseBody responseBody = response.body();
-        if (responseBody != null) {
+        try (Response response = httpClient.newCall(request).execute()) {
             if (response.isSuccessful()) {
-                return responseBody.string();
-            } else {
-                throw new HarborRequestException(
-                        response.code(),
-                        String.format(
-                                "The server(%s) api response failed, Response message is '%s'.",
-                                httpUrl, responseBody.string()));
+                ResponseBody responseBody = response.body();
+                return responseBody == null ? "" : responseBody.string();
             }
-        } else {
+            // Do not read or include the raw response body in exceptions: it may contain
+            // details that should not end up in build logs or persisted reports.
+            String message = response.message() == null ? "" : response.message();
             throw new HarborRequestException(
                     response.code(),
                     String.format(
-                            "httpGet method get responseBody failed, The request api is %s, Response message is '%s'",
-                            httpUrl, response.message()));
+                            "The server(%s) api response failed with HTTP %d %s.", httpUrl, response.code(), message));
+        }
+    }
+
+    private static final class TrustAllX509TrustManager implements X509TrustManager {
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String authType) {
+            // explicitly opt-in insecure compatibility mode
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String authType) {
+            // explicitly opt-in insecure compatibility mode
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            return new X509Certificate[0];
         }
     }
 }

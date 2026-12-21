@@ -15,7 +15,7 @@ import java.util.Date;
 public class NativeReportSummary {
     private String reportId;
 
-    private VulnerabilityScanStatus ScanStatus;
+    private VulnerabilityScanStatus scanStatus;
 
     private Severity severity;
 
@@ -23,11 +23,12 @@ public class NativeReportSummary {
 
     private VulnerabilitySummary summary;
 
+    @JsonProperty("cve_bypassed")
     private ArrayList<String> cvebypassed;
 
-    private Date StartTime;
+    private Date startTime;
 
-    private Date EndTime;
+    private Date endTime;
 
     private Scanner scanner;
 
@@ -52,12 +53,12 @@ public class NativeReportSummary {
     }
 
     public VulnerabilityScanStatus getScanStatus() {
-        return ScanStatus;
+        return scanStatus;
     }
 
     @JsonProperty("scan_status")
     public void setScanStatus(VulnerabilityScanStatus scanStatus) {
-        ScanStatus = scanStatus;
+        this.scanStatus = scanStatus;
     }
 
     public Severity getSeverity() {
@@ -88,27 +89,26 @@ public class NativeReportSummary {
         return cvebypassed;
     }
 
-    @JsonIgnore
     public void setCvebypassed(ArrayList<String> cvebypassed) {
         this.cvebypassed = cvebypassed;
     }
 
     public Date getStartTime() {
-        return StartTime;
+        return startTime;
     }
 
     @JsonProperty("start_time")
     public void setStartTime(Date startTime) {
-        StartTime = startTime;
+        this.startTime = startTime;
     }
 
     public Date getEndTime() {
-        return EndTime;
+        return endTime;
     }
 
     @JsonProperty("end_time")
     public void setEndTime(Date endTime) {
-        EndTime = endTime;
+        this.endTime = endTime;
     }
 
     public Scanner getScanner() {

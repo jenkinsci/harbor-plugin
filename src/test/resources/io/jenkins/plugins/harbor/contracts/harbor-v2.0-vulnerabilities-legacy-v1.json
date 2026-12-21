@@ -1,0 +1,21 @@
+{
+  "application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0": {
+    "severity": "Medium",
+    "scanner": {
+      "name": "Trivy",
+      "vendor": "Aqua Security",
+      "version": "v0.76.2"
+    },
+    "vulnerabilities": [
+      {
+        "id": "CVE-2024-0002",
+        "package": "zlib",
+        "version": "1.2.11",
+        "fix_version": "1.2.13",
+        "severity": "Medium",
+        "description": "Example zlib vulnerability",
+        "links": []
+      }
+    ]
+  }
+}

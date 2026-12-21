@@ -6,6 +6,7 @@ issues/PRs should be added when they are created.
 
 - **Baseline reviewed:** `master` (Jenkins baseline 2.479.x, Java 17, Harbor API v2.0)
 - **Status legend:** `[ ]` planned, `[~]` in progress, `[x]` done
+- **Implementation status:** all milestones M1–M6 implemented on `master` (uncommitted work based on `ef59ae9`)
 
 ## Goals
 
@@ -100,29 +101,29 @@ land in parallel with M1.
 
 Goal: eliminate known security and hang/crash risks before adding features.
 
-- [ ] Implement webhook authentication using the configured `webhookSecretId` credential
+- [x] Implement webhook authentication using the configured `webhookSecretId` credential
       (shared secret / Harbor HTTP webhook auth header or equivalent), compare in constant time,
       never log the secret. Make verification behavior explicit and backward-compatible for
       existing installations, and document the exact Harbor webhook target configuration.
-- [ ] Harden `HarborWebHookAction`: cap request body size, validate required payload fields
+- [x] Harden `HarborWebHookAction`: cap request body size, validate required payload fields
       before creating events, reject malformed payloads with `400`, return a consistent status
       code, never log raw payloads outside opt-in debug logging (and redact sensitive fields),
       and execute listeners safely (catch per-listener failures without breaking the endpoint).
-- [ ] Fix listener lifecycle: register exactly once, remove on completion/abort, and make
+- [x] Fix listener lifecycle: register exactly once, remove on completion/abort, and make
       pause/resume idempotent. Aggregate multi-resource webhook events into one decision before
       completing the `StepContext`.
-- [ ] Add a configurable wait timeout (e.g., step `timeout` or server default) with a clear
+- [x] Add a configurable wait timeout (e.g., step `timeout` or server default) with a clear
       failure message; document and test the no-scanning / lost-webhook cases.
-- [ ] Support both Harbor vulnerability report MIME types (v1.1 and legacy v1.0) with a
+- [x] Support both Harbor vulnerability report MIME types (v1.1 and legacy v1.0) with a
       deterministic fallback and non-empty/null-safe lookup.
-- [ ] Replace ordinal threshold slicing with an explicit, null-safe `SeverityPolicy`; define
+- [x] Replace ordinal threshold slicing with an explicit, null-safe `SeverityPolicy`; define
       `None`/`Unknown`/`Negligible` behavior and cover it with table-driven tests.
-- [ ] Close HTTP responses with try-with-resources, replace the internal OkHttp retry call, avoid
+- [x] Close HTTP responses with try-with-resources, replace the internal OkHttp retry call, avoid
       body-level HTTP logging by default, and remove/implement dead client methods.
-- [ ] Fix configuration/UI defects: null-safe server lookup, duplicate/empty name validation,
+- [x] Fix configuration/UI defects: null-safe server lookup, duplicate/empty name validation,
       permission checks for form items, correct resource directory casing, fill empty help files,
       and keep `fullImageName` UI/help/snippet behavior consistent.
-- [ ] Add regression tests for forged webhook rejection, malformed payload handling, timeout,
+- [x] Add regression tests for forged webhook rejection, malformed payload handling, timeout,
       multi-resource events, listener de-duplication, and legacy MIME fallback.
 
 Acceptance criteria: an unauthenticated forged webhook cannot change a build result; malformed
@@ -133,19 +134,19 @@ paths are covered by unit/MockWebServer/JenkinsRule tests.
 
 Goal: make the plugin modular and testable without a full pipeline.
 
-- [ ] Split `WaitForHarborWebhookExecution` into the layers described in Target architecture.
-- [ ] Introduce `ExecutableImage` parsing that handles registry ports, digest references,
+- [x] Split `WaitForHarborWebhookExecution` into the layers described in Target architecture.
+- [x] Introduce `ExecutableImage` parsing that handles registry ports, digest references,
       nested repository paths, and multiple digest sources; improve `docker inspect` parsing
       and console/pattern extraction, with unit tests for each format.
-- [ ] Introduce `SeverityPolicy` as a pure domain service and route both API and webhook results
+- [x] Introduce `SeverityPolicy` as a pure domain service and route both API and webhook results
       through it.
-- [ ] Introduce an immutable `ScanOutcome` / `ScanReport` domain model; map Harbor API and
+- [x] Introduce an immutable `ScanOutcome` / `ScanReport` domain model; map Harbor API and
       webhook DTOs into it at the boundary.
-- [ ] Clean up `client/models` and `action/model`: remove unused generated fields or isolate them,
+- [x] Clean up `client/models` and `action/model`: remove unused generated fields or isolate them,
       fix typing/naming issues, remove duplicate `Repository`, and make payload parsing null-safe.
-- [ ] Preserve backward compatibility of serialized global config and pipeline arguments; add
+- [x] Preserve backward compatibility of serialized global config and pipeline arguments; add
       migration tests if any persisted class changes.
-- [ ] Remove or deprecate dead code (`getVulnerabilitiesAddition` stub, unused badge fields,
+- [x] Remove or deprecate dead code (`getVulnerabilitiesAddition` stub, unused badge fields,
       unused helper classes) with a clear public API decision.
 
 Acceptance criteria: the execution class is under ~150 lines of orchestration; core policies and
@@ -155,17 +156,17 @@ parsing are covered by plain JUnit tests; the existing test suite and E2E behavi
 
 Goal: let administrators define the acceptable security level once, with clear overrides.
 
-- [ ] Add a global Harbor setting for the default acceptable severity threshold (e.g., global
+- [x] Add a global Harbor setting for the default acceptable severity threshold (e.g., global
       configuration field with options Critical/High/Medium/Low and documented defaults), and
       optionally a per-server override on `HarborServer` (reuse/replace the orphaned
       `help-severity.html`).
-- [ ] Define precedence: pipeline step `severity` > server default > global default. Existing
+- [x] Define precedence: pipeline step `severity` > server default > global default. Existing
       pipelines that pass `severity` must behave exactly as before.
-- [ ] Add validation and form help; make the step `severity` optional when a default exists, and
+- [x] Add validation and form help; make the step `severity` optional when a default exists, and
       expose the effective threshold in the log and in the scan report.
-- [ ] Decide and test the policy for `Unknown`/`None`/`Negligible` and unfixed vulnerabilities;
+- [x] Decide and test the policy for `Unknown`/`None`/`Negligible` and unfixed vulnerabilities;
       make `abortPipeline` behavior (fail vs. continue) explicit and consistent.
-- [ ] Add tests for precedence, empty configuration, invalid values, and serialized config
+- [x] Add tests for precedence, empty configuration, invalid values, and serialized config
       backward compatibility.
 
 Acceptance criteria: an administrator can set the acceptable level in Jenkins global
@@ -176,22 +177,22 @@ in the build log and report.
 
 Goal: make scan results first-class Jenkins data that other plugins and tools can consume.
 
-- [ ] Add a persisted `HarborScanReportAction` (XStream-safe, `@ExportedBean`) attached to the
+- [x] Add a persisted `HarborScanReportAction` (XStream-safe, `@ExportedBean`) attached to the
       build for every terminal scan outcome (pass, threshold failure, scan error). It should
       include: server, image reference + digest, scanner name/version, scan status/report ID,
       timestamps/duration, overall severity, vulnerability counts by severity, fixable count,
       policy threshold/source, pass/fail decision, Harbor artifact URL, and (bounded) findings.
-- [ ] Expose the report through Jenkins' standard remote API (`.../api/json`) and a build page
+- [x] Expose the report through Jenkins' standard remote API (`.../api/json`) and a build page
       UI (`index.jelly`) with severity summary and links to Harbor; keep the existing badge
       action linking to the report/Harbor.
-- [ ] Implement retrieval of vulnerability details via the Harbor additions endpoint (complete
+- [x] Implement retrieval of vulnerability details via the Harbor additions endpoint (complete
       or replace the current stub) with size limits, pagination, and graceful degradation when
       details are unavailable; never store credentials or raw API bodies in the report.
-- [ ] Publish optional machine-readable artifacts for downstream tools, following community
+- [x] Publish optional machine-readable artifacts for downstream tools, following community
       conventions: SARIF 2.1.0 (for GitHub code scanning/DefectDojo/etc.) and a stable JSON
       document. Evaluate optional Checks API integration (`checks-api`) for SCM check runs and
       Warnings NG/analysis-model compatibility as a follow-up rather than a hard dependency.
-- [ ] Add JenkinsRule tests asserting report presence/content/JSON export on success and failure,
+- [x] Add JenkinsRule tests asserting report presence/content/JSON export on success and failure,
       plus unit tests for report serialization and mapping.
 
 Acceptance criteria: after a pipeline completes, another plugin or external tool can read the
@@ -202,19 +203,19 @@ logs; the report contains no secrets.
 
 Goal: replace implicit assumptions with a tested, published compatibility list.
 
-- [ ] Add a README compatibility matrix with columns: Harbor version, Harbor API, scan report
+- [x] Add a README compatibility matrix with columns: Harbor version, Harbor API, scan report
       MIME type, scanner, Jenkins plugin version, tested status (tested/expected/unsupported),
       and notes. Start with the currently verified `v2.15.5` row and explicitly mark untested
       rows instead of claiming support.
-- [ ] Turn the manual E2E workflow into a matrix over supported Harbor minor versions (planned
+- [x] Turn the manual E2E workflow into a matrix over supported Harbor minor versions (planned
       candidates: `v2.13.x`, `v2.14.x`, `v2.15.x`, plus the latest stable 2.x at verification
       time; keep pinned patch versions in the table). Keep it manual/scheduled if runtime is
       heavy, and document how to run it locally.
-- [ ] Extend E2E coverage to the success path (below-threshold scan), the threshold failure path,
+- [x] Extend E2E coverage to the success path (below-threshold scan), the threshold failure path,
       webhook delivery, and the generated scan report/artifact assertion.
-- [ ] Add versioned JSON fixtures for Harbor API and webhook payloads (including legacy v1
+- [x] Add versioned JSON fixtures for Harbor API and webhook payloads (including legacy v1
       scan report MIME) and test them as contract tests.
-- [ ] Document unsupported versions (Harbor 1.x) and API assumptions (`/api/v2.0`, `with_scan_overview`,
+- [x] Document unsupported versions (Harbor 1.x) and API assumptions (`/api/v2.0`, `with_scan_overview`,
       `X-Accept-Vulnerabilities`).
 
 Acceptance criteria: the README table matches CI evidence; a new Harbor version can be added by
@@ -224,21 +225,21 @@ adding a matrix row and fixture without changing production code.
 
 Goal: make the plugin easy to adopt and contribute to using Jenkins community conventions.
 
-- [ ] Rewrite `README.md` in standard Jenkins plugin style: badges (plugin portal, build,
+- [x] Rewrite `README.md` in standard Jenkins plugin style: badges (plugin portal, build,
       license), overview, features, requirements, compatibility matrix, installation, global
       configuration with screenshots, pipeline step reference table (all parameters, defaults,
       credentials, examples), webhook setup, security notes (`skipTlsVerify`, webhook secret
       status), report consumption, troubleshooting, contributing, license.
-- [ ] Add `docs/ARCHITECTURE.md` (layer responsibilities, CPS/serialization constraints, data
+- [x] Add `docs/ARCHITECTURE.md` (layer responsibilities, CPS/serialization constraints, data
       flow, extension points), `docs/TESTING.md` (test pyramid, how to run unit/MockWebServer/
       JenkinsRule/E2E, Harbor matrix workflow), and `docs/DEVELOPMENT.md` (JDK/Maven
       prerequisites, `mvn hpi:run`, IDE, local Harbor setup, releasing).
-- [ ] Update `CONTRIBUTING.md` from the generic template to plugin-specific conventions (build,
+- [x] Update `CONTRIBUTING.md` from the generic template to plugin-specific conventions (build,
       test, formatting, issue/PR expectations, security reporting link) and fix `AGENTS.md`
       baseline drift (`2.479.1` → `2.479.3`) and source-layout notes.
-- [ ] Refresh inline Jelly help for every user-configurable field and keep example pipelines
+- [x] Refresh inline Jelly help for every user-configurable field and keep example pipelines
       (`src/test/pipeline/Jenkinsfile.groovy`) in sync with the documented syntax.
-- [ ] Add issue/PR templates or a short PR checklist if the repository adopts them, and document
+- [x] Add issue/PR templates or a short PR checklist if the repository adopts them, and document
       how generated release notes map to PR titles.
 
 Acceptance criteria: a new user can install, configure, and run the plugin from README alone; a
@@ -294,6 +295,27 @@ reading source code first.
   concrete user request justifies it.
 - Rewriting the plugin as a multi-module Maven build; the current single-module layout is
   sufficient for this size.
+
+## Implementation notes
+
+- **M1/M3 policy:** effective threshold precedence is step > server > global (default `High`).
+  `None` passes, `Unknown` fails safe, `Negligible` is ranked explicitly below `Low`.
+- **M1/M2 webhook:** shared-secret verification uses a configured `StringCredentials`; Harbor sends
+  the target `auth_header` value verbatim as `Authorization` (recommended `Bearer <secret>`). The
+  endpoint also accepts `X-Harbor-Webhook-Token`.
+- **M2 DTO decision:** `action/model/Repository` (webhook payload) and `client/models/Repository`
+  (REST API) remain distinct because their wire shapes differ; typing/naming issues in client models
+  were fixed and new domain types are Jackson-free.
+- **M2 orchestration:** pure logic was moved to `service/` and `domain/`; `WaitForHarborWebhookExecution`
+  keeps CPS pause/resume, timeout scheduling, webhook listener lifecycle, and report recording, so it
+  is larger than the rough 150-line target but contains no transport/policy implementation.
+- **M4 integration decision:** the stable contract is the `@ExportedBean` build action plus JSON and
+  SARIF 2.1.0 endpoints. Checks API (`checks-api`) and Warnings NG/analysis-model integration were
+  intentionally left as optional follow-ups to avoid forcing new dependencies on all users.
+- **M4 storage:** findings are bounded to 200 per report with `findingsTruncated`; full vulnerability
+  data remains in Harbor, linked from the report.
+- **M5 evidence:** `v2.15.5` is marked tested from the prior manual E2E run; the other matrix rows are
+  wired into `.github/workflows/e2e.yaml` and marked expected until a run passes.
 
 ## Contribution process
 

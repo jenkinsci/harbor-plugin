@@ -1,0 +1,41 @@
+{
+  "type": "SCANNING_COMPLETED",
+  "occur_at": 1734526190,
+  "operator": "admin",
+  "event_data": {
+    "resources": [
+      {
+        "digest": "sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6",
+        "tag": "22.04",
+        "resource_url": "https://harbor.example.com/api/v2.0/projects/library/repositories/ubuntu/artifacts/sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6",
+        "scan_overview": {
+          "application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0": {
+            "report_id": "legacy-report",
+            "scan_status": "Success",
+            "severity": "Medium",
+            "duration": 1200,
+            "summary": {
+              "total": 3,
+              "fixable": 1,
+              "summary": {
+                "Medium": 2,
+                "Low": 1
+              }
+            },
+            "scanner": {
+              "name": "Trivy",
+              "vendor": "Aqua Security",
+              "version": "v0.76.2"
+            }
+          }
+        }
+      }
+    ],
+    "repository": {
+      "name": "ubuntu",
+      "namespace": "library",
+      "repo_full_name": "library/ubuntu",
+      "repo_type": "docker"
+    }
+  }
+}

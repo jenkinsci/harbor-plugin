@@ -1,0 +1,155 @@
+# Architecture
+
+The Harbor Plugin follows the standard Jenkins plugin model with explicit internal layers so that
+Harbor transport, policy, and reporting logic can be tested without starting a Pipeline.
+
+## Layers
+
+```
+steps/          Pipeline boundary (CPS orchestration, pause/resume, timeout)
+  -> service/   ImageResolver, HarborScanService, SeverityPolicy,
+                ScanOverviewResolver, WebhookRegistry, TimeoutScheduler,
+                ScanReportRecorder, ScanReportJson, SarifReportWriter
+       -> domain/  ExecutableImage, ScanOutcome, VulnerabilitySummary,
+                   VulnerabilityFinding, ScanReport, ScanStatus, ReportDecision,
+                   ThresholdSource
+       -> client/  Harbor REST transport + wire DTOs (isolated, MockWebServer-tested)
+configuration/  HarborPluginGlobalConfiguration, HarborServer
+action/         HarborWebHookAction (endpoint + dispatch), HarborBuildBadgeAction,
+                HarborScanReportAction (build report + JSON/SARIF endpoints)
+webhook/        WebhookAuthenticator (shared-secret verification)
+action/model/   Webhook payload wire DTOs
+util/           JSON parsing, constants, duration parsing
+```
+
+### `steps`
+
+- `WaitForHarborWebhookStep` is the data-bound Pipeline step (`waitForHarborWebHook`) with Jelly
+  configuration and inline help.
+- `WaitForHarborWebhookExecution` extends `StepExecution` and coordinates the lifecycle:
+  resolve the image, resolve the effective threshold, check Harbor, pause the CPS flow, register a
+  webhook listener, wait for the webhook or timeout, evaluate the scan, record the report, and
+  complete or abort the step context.
+
+### `service`
+
+Pure or nearly pure services that encapsulate behavior which used to live in the execution class:
+
+- `ImageResolver`: extracts `ExecutableImage` from an explicit `fullImageName` (via `docker inspect`)
+  or from Docker BuildKit console output.
+- `HarborScanService`: calls the Harbor client, maps wire models to `ScanOutcome` and
+  `VulnerabilityFinding`, and bounds stored findings.
+- `SeverityPolicy`: resolves threshold precedence and evaluates risk/decision semantics.
+- `ScanOverviewResolver`: selects a vulnerability report summary from `scan_overview` (v1.1,
+  legacy v1.0, deterministic fallback) and maps it to the domain model.
+- `WebhookRegistry`: thread-safe listener registration, de-duplication, and isolated dispatch.
+- `TimeoutScheduler`: shared daemon scheduler for wait timeouts.
+- `ScanReportRecorder`, `ScanReportJson`, `SarifReportWriter`: persist and serialize reports.
+- `HarborUrlBuilder`: builds Harbor portal artifact links from the API base URL.
+
+### `domain`
+
+Immutable, Jackson-free, XStream-safe value types used by services, the execution, and the build
+action. Keep Jenkins/OkHttp/Jackson types out of this package.
+
+### `client`
+
+`HarborClient`/`HarborClientImpl` own HTTP transport (OkHttp via `okhttp-api`), Basic Auth,
+Jenkins proxy selector integration, opt-in TLS bypass, request headers, and response parsing.
+Wire DTOs in `client/models` mirror the Harbor `/api/v2.0` JSON schema and must not leak into
+persisted build state.
+
+### `configuration`
+
+`HarborPluginGlobalConfiguration` stores the global default threshold and named `HarborServer`
+records (name, base URL, optional webhook secret credential ID, optional server threshold,
+`skipTlsVerify`, `debugLogging`). Existing serialized fields keep their names for backward
+compatibility.
+
+### `action` and `webhook`
+
+- `HarborWebHookAction` is an `UnprotectedRootAction` with a CSRF `CrumbExclusion` at
+  `/harbor-webhook/`. It verifies the request, reads a bounded payload, validates and parses the
+  event, caches events by resource digest, and dispatches to listeners through `WebhookRegistry`.
+- `WebhookAuthenticator` resolves configured `StringCredentials` and compares presented tokens
+  using SHA-256 hashes and `MessageDigest.isEqual`.
+- `HarborBuildBadgeAction` links the build to the Harbor artifact page.
+- `HarborScanReportAction` persists a `ScanReport` on the build, exposes it via `@ExportedBean`
+  and `api/json`, serves stable JSON/SARIF endpoints, and renders `index.jelly`.
+
+## Data flow
+
+### Pipeline start
+
+1. `WaitForHarborWebhookExecution.start()` registers the webhook listener before querying Harbor so
+   events that arrive during the API call are not lost.
+2. `initialize()` resolves the image, server record, effective threshold, deadline, and badge link.
+3. `checkScanStatus()` calls `HarborScanService.fetchScanOutcome()`:
+   - success with a `SUCCESS`/failure scan status completes immediately;
+   - pending/running scan status pauses the CPS flow (`PauseAction`) and waits;
+   - a missing scan overview waits for a webhook and times out after the configured duration.
+4. If a scan result is already cached for the image digest, it is consumed immediately instead of
+   pausing.
+5. Timeout is scheduled through `TimeoutScheduler`; on timeout the step records a `TIMED_OUT`
+   report, removes the listener, ends the pause, and fails with an `AbortException`.
+
+### Webhook delivery
+
+1. Harbor POSTs to `/harbor-webhook/` (Default payload format, `SCANNING_COMPLETED`).
+2. `HarborWebHookAction` authenticates the request, enforces the 1 MiB payload cap, parses JSON,
+   validates required fields, caches the event for each resource digest, and dispatches.
+3. Each paused execution ignores events for other digests or event types. Matching resources for
+   the execution digest are aggregated: scan failures take precedence, otherwise the highest
+   severity among `SUCCESS` results is evaluated once. Pending resources keep the build paused.
+4. `SeverityPolicy` decides `PASSED`, `FAILED`, or `PASSED_WITH_FINDINGS`.
+5. Vulnerability details are fetched from the additions endpoint only when the artifact exposes
+   `addition_links.vulnerabilities`; failure to fetch details degrades gracefully to a summary.
+6. The report is attached to the build. Listener removal and pause cleanup happen before
+   `StepContext.onSuccess`/`onFailure`.
+
+### Build resume
+
+`onResume()` re-registers the listener (idempotent), re-schedules the timeout if needed, re-checks
+Harbor, and falls back to the cached webhook event. Completed executions are guarded by a
+`completed` flag so callbacks are delivered at most once.
+
+## CPS and serialization constraints
+
+- `WaitForHarborWebhookExecution` may be serialized by Pipeline CPS while paused. Its non-transient
+  fields hold only `Serializable` step data, the domain `ExecutableImage`, strings, enums, epoch
+  timestamps, and booleans. Never add `HarborClientImpl`, `OkHttpClient`, credentials, listeners,
+  or other runtime objects to non-transient fields.
+- `timeoutFuture` is transient and reconstructed in `onResume()` from `deadlineEpochMillis`.
+- `HarborScanReportAction` persists only the immutable `ScanReport` domain model and primitive/
+  collection fields; keep it XStream-safe (no Jackson annotations or HTTP objects).
+- The webhook registry lives on the singleton `HarborWebHookAction` extension and is not
+  serialized.
+
+## Webhook security model
+
+- Harbor sends the configured target `auth_header` value verbatim as the `Authorization` header.
+  The recommended configuration is `Bearer <secret>`.
+- The plugin accepts `Authorization` (with or without `Bearer `) or `X-Harbor-Webhook-Token`.
+- If no server configures a secret, deliveries are accepted with a one-time warning for backward
+  compatibility. Once any server configures a secret, every request must match a configured
+  secret credential.
+- Malformed requests return `400`, missing/invalid credentials `401`, oversized bodies `413`, and
+  valid deliveries `200`. Raw payloads and secrets are never logged at INFO or above.
+
+## Severity policy
+
+`SeverityPolicy.resolve(step, server, global)` returns the effective threshold and its source.
+`isRisk` treats `None` as pass, `Unknown`/null as fail-safe risk, and ranks
+`Negligible < Low < Medium < High < Critical` explicitly. A scan is risky when its severity is at
+or above the threshold. `decide` maps risk plus `abortPipeline` to `FAILED` or
+`PASSED_WITH_FINDINGS`.
+
+## Extension points and compatibility
+
+- Public Pipeline step name and arguments (`waitForHarborWebHook`, `server`, `credentialsId`,
+  `fullImageName`, `severity`, `timeout`, `abortPipeline`) are kept backward compatible.
+- `HarborBuildBadgeAction` and `HarborScanReportAction` are build actions; downstream plugins can
+  read the report via `run.getAction(HarborScanReportAction.class)`, the remote API, or the JSON/
+  SARIF endpoints.
+- New Harbor versions are supported by extending `ScanOverviewResolver`/contract fixtures if their
+  payloads differ; no Pipeline changes are expected.

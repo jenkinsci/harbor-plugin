@@ -3,24 +3,34 @@
 ## Repository overview
 
 - Jenkins pipeline plugin for integrating Jenkins builds with Harbor vulnerability scanning.
-- Maven plugin (`hpi` packaging), Java 17, Jenkins baseline `2.479.1`.
+- Maven plugin (`hpi` packaging), Java 17, Jenkins baseline `2.479.3`.
 - Pipeline entry point: `waitForHarborWebHook`.
-- Primary behavior: resolve a container image and digest, poll Harbor or consume a webhook event, then fail or continue the build based on the configured severity threshold.
+- Primary behavior: resolve a container image and digest, wait for a Harbor scan result or webhook event (bounded by a timeout), apply the configured severity threshold, attach a structured scan report, then fail or continue the build.
 
 ## Source layout
 
 - `src/main/java/io/jenkins/plugins/harbor/steps/`
   - `WaitForHarborWebhookStep`: Pipeline step, data-bound properties, credential/server/severity form models.
-  - `WaitForHarborWebhookExecution`: CPS execution, image extraction, Harbor API checks, and build result handling.
-  - Keep classes passed through Pipeline CPS serializable and avoid storing Jenkins/XStream-unsafe runtime objects in execution state.
+  - `WaitForHarborWebhookExecution`: CPS orchestration (listener lifecycle, pause/resume, timeout, report recording). Keep it serializable and avoid storing Jenkins/XStream-unsafe runtime objects in execution state.
+  - `Image`: deprecated compatibility wrapper; prefer `domain/ExecutableImage` and `service/ImageResolver`.
+- `src/main/java/io/jenkins/plugins/harbor/service/`
+  - Pure/domain services: `SeverityPolicy`, `ImageResolver`, `ScanOverviewResolver`, `HarborScanService`, `WebhookRegistry`, `TimeoutScheduler`, `ScanReportRecorder`, `ScanReportJson`, `SarifReportWriter`, `HarborUrlBuilder`.
+- `src/main/java/io/jenkins/plugins/harbor/domain/`
+  - Immutable Jackson-free domain types: `ExecutableImage`, `ScanOutcome`, `ScanReport`, `VulnerabilitySummary`, `VulnerabilityFinding`, `ScanStatus`, `ReportDecision`, `ThresholdSource`.
+- `src/main/java/io/jenkins/plugins/harbor/webhook/`
+  - `WebhookAuthenticator`: constant-time shared-secret verification against configured `StringCredentials`.
 - `src/main/java/io/jenkins/plugins/harbor/configuration/`
-  - Global Jenkins configuration and named Harbor server records.
+  - Global Jenkins configuration (global default severity) and named Harbor server records (optional server severity, webhook secret credential ID).
 - `src/main/java/io/jenkins/plugins/harbor/client/`
   - OkHttp-based Harbor REST client, authentication, TLS, HTTP exception handling, and response models under `client/models/`.
 - `src/main/java/io/jenkins/plugins/harbor/action/`
-  - Webhook endpoint, cached webhook events, build badge action, and webhook payload models under `action/model/`.
+  - `HarborWebHookAction` webhook endpoint/dispatch, `HarborScanReportAction` persisted report/JSON/SARIF/UI, `HarborBuildBadgeAction`, cached webhook events, and webhook payload models under `action/model/`.
 - `src/main/java/io/jenkins/plugins/harbor/util/`
-  - Shared constants and JSON parsing helpers.
+  - Shared constants, JSON parsing, and duration parsing helpers.
+- `src/main/resources/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookStep/`
+  - Step Jelly form and inline help; directory casing must match the class name.
+- `docs/`
+  - `ARCHITECTURE.md`, `TESTING.md`, `DEVELOPMENT.md`.
 - `src/main/resources/io/jenkins/plugins/harbor/<package>/`
   - Jelly configuration forms and inline help. Resource filenames and package paths must match their corresponding classes.
 - `src/test/pipeline/`
@@ -50,10 +60,10 @@ mvn hpi:run
 - Run the smallest relevant test or build for iterative work; use `mvn clean verify` for final verification.
 - `mvn hpi:run` starts Jenkins locally at `http://localhost:8080/jenkins/`.
 - The automated test pyramid lives under `src/test/java` and runs without Docker or a real Harbor:
-  - Pure unit tests (`client/models/SeverityTest`, `steps/ImageTest`, `util/WebhookPayloadParsingTest`): enum ordering, image-name parsing, and deserialization of a real Harbor webhook payload fixture under `src/test/resources/io/jenkins/plugins/harbor/`.
-  - `client/HarborClientImplTest`: drives the OkHttp client against okhttp `MockWebServer` (a fake Harbor). Needs a `JenkinsRule` because the client installs a Jenkins proxy selector that reads global proxy config on every request.
-  - `steps/WaitForHarborWebhookStepTest`: in-process Jenkins (`JenkinsRule`) running real pipelines via `workflow-*` test dependencies; covers severity threshold abort/continue and webhook-driven pause/resume by POSTing to the `harbor-webhook` endpoint.
-- The Docker-based end-to-end test lives in `.github/workflows/e2e.yaml` (manual `workflow_dispatch` only): it installs a pinned real Harbor on the runner, builds `src/test/pipeline/jenkins.Dockerfile` into a Jenkins image containing the plugin under test, runs `src/test/pipeline/Jenkinsfile.groovy` against Harbor, and asserts the scan result travels back through the webhook into the build. Supporting fixture files: `src/test/pipeline/jenkins.Dockerfile` (Jenkins image) and `src/test/pipeline/e2e-configure.groovy` (credentials/Harbor server/pipeline job setup via scriptText).
+  - Pure unit tests under `domain/`, `service/`, `util/`, `webhook/` and `client/models/SeverityTest`: severity policy/precedence, duration parsing, image parsing/resolution, scan overview MIME fallback, report JSON/SARIF, webhook auth/validation, and Harbor payload contract fixtures under `src/test/resources/io/jenkins/plugins/harbor/contracts/`.
+  - `client/HarborClientImplTest`: drives the OkHttp client against okhttp `MockWebServer` (a fake Harbor), including `addition_links` and the vulnerability additions endpoint (v1.1 + legacy v1.0). Needs a `JenkinsRule` because the client installs a Jenkins proxy selector that reads global proxy config on every request.
+  - `steps/WaitForHarborWebhookStepTest`: in-process Jenkins (`JenkinsRule`) running real pipelines via `workflow-*` test dependencies; covers severity precedence/threshold abort/continue, timeout, webhook-driven pause/resume, forged/missing-secret rejection, malformed payloads, multi-resource aggregation, listener cleanup, and report action/API/JSON/SARIF/UI.
+- The Docker-based end-to-end test lives in `.github/workflows/e2e.yaml` (manual `workflow_dispatch` only) and runs a matrix of pinned Harbor releases (`v2.13.6`, `v2.14.6`, `v2.15.5`, `v2.16.0`): each job installs Harbor with Trivy, builds `src/test/pipeline/jenkins.Dockerfile` into a Jenkins image containing the plugin under test, runs `src/test/pipeline/Jenkinsfile.groovy` (threshold failure path) and `src/test/pipeline/Jenkinsfile.success.groovy` (below-threshold success path), verifies webhook secret delivery and scan report JSON/SARIF outputs. Supporting fixtures: `src/test/pipeline/jenkins.Dockerfile`, `e2e-configure.groovy`, `Dockerfile`, `success.Dockerfile`, `success-build-info.txt`. Update the README compatibility matrix only after a successful matrix run.
 - Keep new logic covered at the lowest layer that can express it: pure parsing/threshold logic as plain JUnit, HTTP behavior via MockWebServer, pipeline behavior via `JenkinsRule`. Do not rely only on the Docker pipeline fixture.
 - Run a single test by class or method, for example:
 
@@ -74,7 +84,7 @@ mvn test -Dtest=ClassNameTest#methodName
 - For Pipeline properties, use `@DataBoundConstructor`, `@DataBoundSetter`, and matching Jelly/help resources.
 - When changing a Pipeline step:
   - update `WaitForHarborWebhookStep`
-  - update `src/main/resources/io/jenkins/plugins/harbor/steps/WaitForHarborWebHookStep/`
+  - update `src/main/resources/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookStep/`
   - update `src/test/pipeline/Jenkinsfile.groovy` if the example invocation or behavior changes
   - preserve backward compatibility of Groovy step arguments and serialized executions
 - Keep non-blocking step logic in `StepExecution`, not in the data-bound step object.
@@ -89,8 +99,8 @@ mvn test -Dtest=ClassNameTest#methodName
 - Treat `skipTlsVerify` as an explicitly opt-in insecure compatibility option. Do not weaken the default TLS behavior.
 - Validate external URLs and webhook payload fields before dereferencing nested data or constructing URLs.
 - Webhook endpoints and listener/cache behavior should remain thread-safe. The webhook event cache has a bounded lifetime and is not a durable queue.
-- Any webhook signature/secret validation must verify the configured secret without comparing secrets via timing-unsafe operations or logging the secret.
-- The repository README currently notes that webhook secret validation is not implemented. Do not represent secret validation as completed without a tested implementation.
+- Webhook secret validation is implemented in `webhook/WebhookAuthenticator` and covered by `WebhookSecurityTest` and `WaitForHarborWebhookStepTest`; keep it constant-time, never log the secret, and keep the backward-compatible "no secret configured" warning behavior explicit.
+- Scan reports persist only bounded domain data; do not store credentials, raw API bodies, or complete webhook payloads in `HarborScanReportAction`.
 
 ## Testing changes
 

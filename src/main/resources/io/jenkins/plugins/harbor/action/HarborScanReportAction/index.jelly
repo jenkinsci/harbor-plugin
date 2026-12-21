@@ -1,0 +1,134 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core">
+    <j:set var="report" value="${it.report}"/>
+    <div class="jenkins-pane">
+        <h2>Harbor Scan Report</h2>
+        <j:if test="${report != null}">
+            <table class="jenkins-table">
+                <tbody>
+                <tr>
+                    <th>Server</th>
+                    <td>${it.server}</td>
+                </tr>
+                <tr>
+                    <th>Image</th>
+                    <td>${it.image}</td>
+                </tr>
+                <tr>
+                    <th>Digest</th>
+                    <td>${it.digest}</td>
+                </tr>
+                <tr>
+                    <th>Decision</th>
+                    <td>${it.decision}</td>
+                </tr>
+                <tr>
+                    <th>Scan status</th>
+                    <td>${it.scanStatus}</td>
+                </tr>
+                <tr>
+                    <th>Highest severity</th>
+                    <td>${it.severity}</td>
+                </tr>
+                <tr>
+                    <th>Acceptable severity threshold</th>
+                    <td>${it.threshold} (${it.thresholdSource})</td>
+                </tr>
+                <tr>
+                    <th>Scanner</th>
+                    <td>${it.scannerName} ${it.scannerVersion}</td>
+                </tr>
+                <tr>
+                    <th>Report ID</th>
+                    <td>${it.reportId}</td>
+                </tr>
+                <tr>
+                    <th>Vulnerabilities</th>
+                    <td>Total ${it.total}, fixable ${it.fixable}</td>
+                </tr>
+                <tr>
+                    <th>Duration</th>
+                    <td>${it.durationMillis} ms</td>
+                </tr>
+                <j:if test="${it.harborArtifactUrl != null and it.harborArtifactUrl != ''}">
+                    <tr>
+                        <th>Harbor artifact</th>
+                        <td>
+                            <a href="${it.harborArtifactUrl}" target="_blank" rel="noopener noreferrer">
+                                ${it.harborArtifactUrl}
+                            </a>
+                        </td>
+                    </tr>
+                </j:if>
+                <j:if test="${it.message != null and it.message != ''}">
+                    <tr>
+                        <th>Message</th>
+                        <td>${it.message}</td>
+                    </tr>
+                </j:if>
+                </tbody>
+            </table>
+
+            <h3>Severity summary</h3>
+            <table class="jenkins-table">
+                <thead>
+                <tr>
+                    <th>Severity</th>
+                    <th>Count</th>
+                </tr>
+                </thead>
+                <tbody>
+                <j:forEach var="entry" items="${it.severityCounts.entrySet()}">
+                    <tr>
+                        <td>${entry.key}</td>
+                        <td>${entry.value}</td>
+                    </tr>
+                </j:forEach>
+                </tbody>
+            </table>
+
+            <h3>Findings</h3>
+            <j:choose>
+                <j:when test="${it.findings.isEmpty()}">
+                    <p>No vulnerability details were stored for this scan.</p>
+                </j:when>
+                <j:otherwise>
+                    <p>
+                        Showing ${it.findings.size()} finding(s).
+                        <j:if test="${it.findingsTruncated}">Details were truncated to the configured limit.</j:if>
+                    </p>
+                    <table class="jenkins-table">
+                        <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Severity</th>
+                            <th>Package</th>
+                            <th>Installed</th>
+                            <th>Fixed in</th>
+                            <th>Description</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <j:forEach var="finding" items="${it.findings}">
+                            <tr>
+                                <td>${finding.id}</td>
+                                <td>${finding.severity}</td>
+                                <td>${finding.packageName}</td>
+                                <td>${finding.version}</td>
+                                <td>${finding.fixVersion}</td>
+                                <td>${finding.description}</td>
+                            </tr>
+                        </j:forEach>
+                        </tbody>
+                    </table>
+                </j:otherwise>
+            </j:choose>
+            <p>
+                Machine-readable:
+                <a href="api/json">JSON API</a>,
+                <a href="json">JSON report</a>,
+                <a href="sarif">SARIF 2.1.0</a>.
+            </p>
+        </j:if>
+    </div>
+</j:jelly>

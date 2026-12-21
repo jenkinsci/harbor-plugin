@@ -14,16 +14,17 @@ import hudson.model.Item;
 import hudson.model.Run;
 import hudson.model.TaskListener;
 import hudson.security.ACL;
+import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import io.jenkins.plugins.harbor.configuration.HarborServer;
+import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.Serializable;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
 import java.util.Set;
 import java.util.logging.Logger;
+import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.workflow.steps.Step;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
@@ -31,6 +32,7 @@ import org.jenkinsci.plugins.workflow.steps.StepExecution;
 import org.kohsuke.stapler.AncestorInPath;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
+import org.kohsuke.stapler.QueryParameter;
 
 public class WaitForHarborWebhookStep extends Step implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -40,6 +42,7 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
     private String fullImageName;
     private Severity severity;
     private boolean abortPipeline = true;
+    private String timeout = DurationParser.DEFAULT_TIMEOUT;
 
     @DataBoundConstructor
     public WaitForHarborWebhookStep(
@@ -69,6 +72,10 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         this.credentialsId = credentialsId;
     }
 
+    /**
+     * Optional acceptable severity threshold for this step. When {@code null} the Harbor server
+     * default is used, then the global Harbor default (defaults to {@code High}).
+     */
     public Severity getSeverity() {
         return severity;
     }
@@ -96,6 +103,16 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         this.abortPipeline = abortPipeline;
     }
 
+    /** Maximum time to wait for the Harbor scan/webhook, for example {@code 30m}, {@code 1h}, {@code 45s}. */
+    public String getTimeout() {
+        return timeout == null || timeout.trim().isEmpty() ? DurationParser.DEFAULT_TIMEOUT : timeout;
+    }
+
+    @DataBoundSetter
+    public void setTimeout(String timeout) {
+        this.timeout = timeout;
+    }
+
     @Override
     public StepExecution start(StepContext context) throws Exception {
         return new WaitForHarborWebhookExecution(context, this);
@@ -114,11 +131,22 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         }
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
-        public ListBoxModel doFillServerItems() {
+        public ListBoxModel doFillServerItems(@AncestorInPath Item item) {
+            if (item != null) {
+                if (!item.hasPermission(Item.CONFIGURE)) {
+                    return new ListBoxModel();
+                }
+            } else if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return new ListBoxModel();
+            }
             StandardListBoxModel result = new StandardListBoxModel();
-            for (HarborServer harborServer :
-                    HarborPluginGlobalConfiguration.get().getServers()) {
-                result.add(harborServer.getName());
+            HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+            if (config != null) {
+                for (HarborServer harborServer : config.getServers()) {
+                    if (harborServer != null && harborServer.getName() != null) {
+                        result.add(harborServer.getName());
+                    }
+                }
             }
             return result;
         }
@@ -141,16 +169,26 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
         public ListBoxModel doFillSeverityItems() {
             ListBoxModel items = new ListBoxModel();
-            Severity[] severities = Severity.values();
-            Collections.reverse(Arrays.asList(severities));
-            List<Severity> severityBlackList = Arrays.asList(Severity.Negligible, Severity.Unknown);
-            for (Severity severity : severities) {
-                if (!severityBlackList.contains(severity)) {
-                    items.add(severity.getSeverity());
-                }
+            items.add(new ListBoxModel.Option("Use configured default (server/global)", ""));
+            for (Severity severity :
+                    new Severity[] {Severity.Critical, Severity.High, Severity.Medium, Severity.Low, Severity.Negligible
+                    }) {
+                items.add(severity.getSeverity(), severity.getSeverity());
             }
-
             return items;
+        }
+
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
+        public FormValidation doCheckTimeout(@QueryParameter String value) {
+            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return FormValidation.ok();
+            }
+            try {
+                DurationParser.parse(value);
+                return FormValidation.ok();
+            } catch (IllegalArgumentException e) {
+                return FormValidation.error(e.getMessage());
+            }
         }
     }
 }

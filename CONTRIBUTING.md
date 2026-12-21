@@ -1,72 +1,85 @@
 # Contributing
 
-**Table of Contents**
+Thank you for your interest in contributing to the Harbor Plugin!
 
-- [Newcomers](#newcomers)
-- [Useful links](#useful-links)
-  - [Source code contribution ways of working](#source-code-contribution-ways-of-working)
-- [Run Locally](#run-locally)
-  - [IDE configuration](#ide-configuration)
-  - [CLI](#cli)
+**Never report security vulnerabilities in public GitHub issues, Jira issues, or chat channels.**
+Follow the [Jenkins security reporting instructions](https://www.jenkins.io/security/#reporting-vulnerabilities)
+instead.
 
-**Never report security issues on GitHub, public Jira issues or other public channels (Gitter/Twitter/etc.), 	
-follow the instruction from [Jenkins Security](https://www.jenkins.io/security/#reporting-vulnerabilities) to 	
-report it on [Jenkins Jira](https://issues.jenkins.io/).** For issues related to Jenkins infrastructure services, please report them on [Jenkins Infrastructure Help Desk](https://github.com/jenkins-infra/helpdesk/issues/).
+## Getting started
 
-In the Jenkins project we appreciate any kind of contributions: code, documentation, design, etc.
-Any contribution counts, and the size does not matter!
-Check out the [contributing page](https://jenkins.io/participate/) for more information and links!
+- Read the [Jenkins plugin contribution guide](https://www.jenkins.io/doc/developer/contributing/)
+  for the general workflow (fork, branch, pull request, review).
+- Read [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for local setup with `mvn hpi:run`.
+- Read [docs/TESTING.md](docs/TESTING.md) for the test pyramid and how to run each layer.
+- Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing Pipeline orchestration or the
+  Harbor client.
 
-Many plugins and components also define their own contributing guidelines and communication channels. 
-There is also a big number of [chat channels](https://jenkins.io/chat/) and threads on the [community forums](https://community.jenkins.io/).
+## Development workflow
 
-| NOTE: This is a default CONTRIBUTING page for all repositories in Jenkins. Every plugin/component is its own sub-project which may deviate in its rules. Guidelines and channel links in repository CONTRIBUTING/README pages, if any, take precedence over this page. |
-| --- |
+Prerequisites: JDK 17, Maven 3.x, network access to `repo.jenkins-ci.org`.
 
-## Newcomers
-
-If you are a newcomer contributor and have any questions, please do not hesitate to ask in the [Newcomers Gitter channel](https://app.gitter.im/#/room/#jenkinsci_newcomer-contributors:gitter.im).
-
-## Useful links
-
-* [Jenkins: Participate and Contribute](https://jenkins.io/participate/)
-* [Slides: Contributing to Jenkins - it is all about you](https://docs.google.com/presentation/d/1JHgVzWZAx95IsUAZp8OoyCQGGkrCjzUd7eblwd1Y-hA/edit?usp=sharing)
-
-### Source code contribution ways of working	
-
-- For larger contributions create an issue for any required discussion	
-- Implement solution on a branch in your fork	
-- Make sure to include issue ID (if created) in commit message, and make the message speak for itself	
-- Once you're done create a pull request and ask at least one of the maintainers for review	
-  - Remember to title your pull request properly as it is used for release notes	
-
-## Run Locally	
-
-The prerequisites for Java and Maven are documented on the [preparation](https://www.jenkins.io/doc/developer/tutorial/prepare/) page on jenkins.io.
-
-### IDE configuration	
-
-See [IDE configuration](https://jenkins.io/doc/developer/development-environment/ide-configuration/).
-
-### CLI	
-
-- Use the below commands.	
-
-```console	
-$ mvn hpi:run	
-```	
-
-```text	
-...	
-INFO: Jenkins is fully up and running	
-```	
-
-- Open <http://localhost:8080/jenkins/> to test the plugin locally.
-
-Some plugins use multi module maven builds and you may need to change your `hpi:run` command to be run from the child directory, and build the other modules first.
-
-
-```console
-$ mvn install -P quick-build
-$ mvn -f plugin hpi:run
+```bash
+mvn test                     # unit, MockWebServer, JenkinsRule, contract fixtures
+mvn clean verify             # full verification (tests + Spotless + packaging)
+mvn spotless:apply           # format code
+mvn spotless:check           # verify formatting
+mvn hpi:run                  # local Jenkins at http://localhost:8080/jenkins/
 ```
+
+Only the manual E2E workflow needs Docker and a real Harbor release:
+
+```bash
+gh workflow run e2e.yaml
+```
+
+Before opening a pull request:
+
+- Add or update tests at the lowest layer that can express the behavior. A build-only change is
+  not sufficient evidence for security or scan-result logic.
+- Run `mvn clean verify` and `mvn spotless:check`.
+- Update `README.md`, inline Jelly `help-*.html`, `docs/`, and `src/test/pipeline/` when
+  user-visible arguments, settings, or behavior change.
+- Preserve backward compatibility of Pipeline arguments, serialized configuration, and build
+  action class names.
+
+## Commit and pull request conventions
+
+- Use Conventional Commit style with the issue ID when one exists:
+  `[TICKET-ID] <type>(<scope>): <description>`, for example
+  `[HARBOR-12] fix(webhook): validate configured webhook secret`.
+- Pull request titles are used for release notes. Make them descriptive, for example
+  `feat(report): expose SARIF scan report endpoint`.
+- Open an issue for larger changes or design discussions before implementing.
+- Keep pull requests scoped to one change where practical.
+- Do not commit generated build output (`target/`) or local IDE files.
+
+### Pull request checklist
+
+The pull request template under `.github/pull_request_template.md` asks for:
+
+- user-visible behavior change and linked issue,
+- Maven verification commands run,
+- screenshots for Jenkins UI changes,
+- manual Harbor/Pipeline validation performed, if applicable,
+- security impact (webhook authentication, credential handling, TLS, logging).
+
+## Coding guidelines
+
+- Follow the existing Jenkins plugin APIs and parent-POM dependency management; do not pin new
+  libraries unless the change requires it.
+- Keep `WaitForHarborWebhookExecution` serializable for Pipeline CPS. Do not store HTTP clients,
+  credentials, listeners, or other runtime objects in non-transient fields.
+- Use `TaskListener`/`AbortException` for user-visible Pipeline failures.
+- Keep pure logic in `service/` or `domain/` with plain JUnit tests; mock Harbor HTTP responses with
+  `MockWebServer`.
+- Never log raw Harbor API bodies, credentials, authorization headers, webhook payloads, or secrets.
+  Debug logging is opt-in and HTTP BASIC-level only.
+- Treat `skipTlsVerify` as an explicitly opt-in insecure compatibility option.
+- Validate webhook payload fields before dereferencing nested data, and keep the webhook endpoint
+  bounded, thread-safe, and non-blocking.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the repository's
+[MIT License](LICENSE.md).

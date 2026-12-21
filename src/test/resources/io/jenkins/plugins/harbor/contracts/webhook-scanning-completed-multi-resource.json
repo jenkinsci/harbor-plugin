@@ -1,0 +1,45 @@
+{
+  "type": "SCANNING_COMPLETED",
+  "occur_at": 1734526190,
+  "operator": "admin",
+  "event_data": {
+    "resources": [
+      {
+        "digest": "sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6",
+        "tag": "22.04",
+        "scan_overview": {
+          "application/vnd.security.vulnerability.report; version=1.1": {
+            "scan_status": "Success",
+            "severity": "Medium"
+          }
+        }
+      },
+      {
+        "digest": "sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6",
+        "tag": "latest",
+        "scan_overview": {
+          "application/vnd.security.vulnerability.report; version=1.1": {
+            "scan_status": "Success",
+            "severity": "Critical"
+          }
+        }
+      },
+      {
+        "digest": "sha256:other",
+        "tag": "other",
+        "scan_overview": {
+          "application/vnd.security.vulnerability.report; version=1.1": {
+            "scan_status": "Success",
+            "severity": "High"
+          }
+        }
+      }
+    ],
+    "repository": {
+      "name": "ubuntu",
+      "namespace": "library",
+      "repo_full_name": "library/ubuntu",
+      "repo_type": "docker"
+    }
+  }
+}

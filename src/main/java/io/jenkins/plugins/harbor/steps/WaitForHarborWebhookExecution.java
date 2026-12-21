@@ -8,45 +8,66 @@ import hudson.EnvVars;
 import hudson.Launcher;
 import hudson.model.Run;
 import hudson.model.TaskListener;
-import hudson.util.ArgumentListBuilder;
 import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.action.HarborBuildBadgeAction;
 import io.jenkins.plugins.harbor.action.HarborWebHookAction;
 import io.jenkins.plugins.harbor.action.HarborWebhookEvent;
 import io.jenkins.plugins.harbor.action.model.EventType;
 import io.jenkins.plugins.harbor.action.model.Resource;
-import io.jenkins.plugins.harbor.action.model.VulnerabilityScanStatus;
-import io.jenkins.plugins.harbor.client.HarborClientImpl;
-import io.jenkins.plugins.harbor.client.models.Artifact;
+import io.jenkins.plugins.harbor.client.HarborRequestException;
 import io.jenkins.plugins.harbor.client.models.NativeReportSummary;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import io.jenkins.plugins.harbor.configuration.HarborServer;
-import io.jenkins.plugins.harbor.util.HarborConstants;
-import java.io.ByteArrayOutputStream;
+import io.jenkins.plugins.harbor.domain.ExecutableImage;
+import io.jenkins.plugins.harbor.domain.ReportDecision;
+import io.jenkins.plugins.harbor.domain.ScanOutcome;
+import io.jenkins.plugins.harbor.domain.ScanReport;
+import io.jenkins.plugins.harbor.domain.ScanStatus;
+import io.jenkins.plugins.harbor.domain.ThresholdSource;
+import io.jenkins.plugins.harbor.service.HarborScanService;
+import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
+import io.jenkins.plugins.harbor.service.ImageResolver;
+import io.jenkins.plugins.harbor.service.ScanOverviewResolver;
+import io.jenkins.plugins.harbor.service.ScanReportRecorder;
+import io.jenkins.plugins.harbor.service.SeverityPolicy;
+import io.jenkins.plugins.harbor.service.TimeoutScheduler;
+import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
-import java.nio.charset.Charset;
-import java.security.KeyManagementException;
-import java.security.NoSuchAlgorithmException;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ScheduledFuture;
 import java.util.function.Consumer;
+import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.jenkinsci.plugins.workflow.steps.StepExecution;
 import org.jenkinsci.plugins.workflow.support.actions.PauseAction;
 
+/**
+ * CPS orchestration for {@code waitForHarborWebHook}. Delegates image resolution, Harbor API
+ * access, policy evaluation, and report construction to pure services and keeps only serializable
+ * state in fields.
+ */
 public class WaitForHarborWebhookExecution extends StepExecution implements Consumer<HarborWebhookEvent> {
     private static final long serialVersionUID = 1L;
     private static final Logger logger = Logger.getLogger(WaitForHarborWebhookExecution.class.getName());
-    private static final int MAX_LOG_LINES = 1000;
-    private static final String BUILD_IMAGE_NAME_PATTERN = "#\\d+ naming to (\\S+/\\S+/\\S+:\\S+) .*done";
-    private static final String BUILD_IMAGE_DIGEST_PATTERN = "(\\d+): digest: (sha256:[a-f0-9]+) size: (\\d+)";
+
     private final WaitForHarborWebhookStep waitForHarborWebhookStep;
-    private Image image;
+    private ExecutableImage image;
+    private String serverName;
+    private String serverBaseUrl;
+    private Severity effectiveThreshold;
+    private ThresholdSource thresholdSource;
+    private long scanStartedAt;
+    private long deadlineEpochMillis;
+    private boolean completed;
+    private boolean paused;
+    private boolean waiting;
+    private boolean vulnerabilityAdditionAvailable;
+    private transient ScheduledFuture<?> timeoutFuture;
 
     public WaitForHarborWebhookExecution(StepContext context, WaitForHarborWebhookStep waitForHarborWebhookStep) {
         super(context);
@@ -55,273 +76,534 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
 
     @Override
     public boolean start() throws Exception {
-        processStepParameters();
-        if (!checkScanCompleted()) {
-            HarborWebhookEvent harborWebhookEvent =
-                    HarborWebHookAction.get().getWebhookEventForDigest(image.getImageDigest());
-            if (harborWebhookEvent != null) {
-                validateWebhookAndCheckSeverityIfValid(harborWebhookEvent, true);
-                return true;
-            } else {
-                getContextClass(FlowNode.class).addAction(new PauseAction("Harbor Scanner analysis"));
-                return false;
+        registerListener();
+        try {
+            initialize();
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
             }
-        } else {
+            complete(
+                    null,
+                    new AbortException("Failed to initialize Harbor scan step: " + describe(e)),
+                    buildReport(
+                            null,
+                            new HarborScanService.FindingResult(Collections.emptyList(), false),
+                            ReportDecision.ERROR,
+                            true,
+                            describe(e)));
             return true;
         }
-    }
-
-    private void processStepParameters() throws IOException {
-        String foundImageName = waitForHarborWebhookStep.getFullImageName();
-        String foundImageDigest = null;
-
-        if (foundImageName == null) {
-            List<String> lastConsoleLogLines = getContextClass(Run.class).getLog(MAX_LOG_LINES);
-            Pattern namePattern = Pattern.compile(BUILD_IMAGE_NAME_PATTERN);
-            Pattern digestPattern = Pattern.compile(BUILD_IMAGE_DIGEST_PATTERN);
-
-            for (String line : lastConsoleLogLines) {
-                Matcher nameMatcher = namePattern.matcher(line);
-                Matcher digestMatcher = digestPattern.matcher(line);
-
-                if (nameMatcher.find()) {
-                    foundImageName = nameMatcher.group(1);
-                }
-
-                if (digestMatcher.find()) {
-                    foundImageDigest = digestMatcher.group(2);
-                }
-            }
-        } else {
-            foundImageDigest = getDigestByFullImageName(foundImageName);
-        }
-
-        if (foundImageName == null || foundImageDigest == null) {
-            throw new ImageInfoExtractionException(String.format(
-                    "Failed to extract image name(%s) or digest(%s). Image not found.",
-                    foundImageName, foundImageDigest));
-        }
-
-        this.image = new Image(foundImageName, foundImageDigest);
-        getContextClass(Run.class)
-                .addAction(new HarborBuildBadgeAction(String.format(
-                        "https://%s/harbor/projects/%s/repositories/%s/artifacts-tab/artifacts/%s",
-                        image.getRegistry(), image.getProjects(), image.getRepository(), foundImageDigest)));
-    }
-
-    private String getDigestByFullImageName(String fullImageName) {
-        ArgumentListBuilder argumentListBuilder = new ArgumentListBuilder();
-        argumentListBuilder.add("docker", "inspect", "-f", "{{.RepoDigests}}", fullImageName);
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        ByteArrayOutputStream error = new ByteArrayOutputStream();
-
+        scheduleTimeout();
         try {
-            int status = getContextClass(Launcher.class)
-                    .launch()
-                    .cmds(argumentListBuilder)
-                    .envs(getContextClass(EnvVars.class))
-                    .quiet(true)
-                    .stdout(output)
-                    .stderr(error)
-                    .start()
-                    .join();
-            if (status == 0) {
-                String charsetName = Charset.defaultCharset().name();
-                String repoDigests = output.toString(charsetName).trim();
-                for (String repoDigest :
-                        repoDigests.substring(1, repoDigests.length() - 1).split(" ")) {
-                    if (repoDigest.startsWith(fullImageName.split(":")[0])) {
-                        return repoDigest.split("@")[1];
-                    }
-                }
-
-                throw new HarborException(
-                        String.format("Unable to get matching image digest. repoDigests: %s%n", repoDigests));
-            } else {
-                throw new HarborException("Run docker command fail, Unable to get image digest.");
+            if (checkScanStatus()) {
+                return true;
             }
-        } catch (UnsupportedEncodingException e) {
-            throw new HarborException("Encoding error, unable to read command result.", e);
-        } catch (IOException | InterruptedException e) {
-            throw new HarborException("Run command error, Unable to get command execution results", e);
+        } catch (RuntimeException e) {
+            complete(
+                    null,
+                    new AbortException("Harbor scan failed: " + describe(e)),
+                    buildReport(
+                            null,
+                            new HarborScanService.FindingResult(Collections.emptyList(), false),
+                            ReportDecision.ERROR,
+                            true,
+                            describe(e)));
+            return true;
+        }
+
+        synchronized (this) {
+            if (completed) {
+                return true;
+            }
+            HarborWebhookEvent cached = HarborWebHookAction.get().getWebhookEventForDigest(image.getImageDigest());
+            if (cached != null && handleWebhookEventLocked(cached)) {
+                return true;
+            }
+            if (completed) {
+                return true;
+            }
+            requireContext(FlowNode.class).addAction(new PauseAction("Harbor Scanner analysis"));
+            paused = true;
+            waiting = true;
+            return false;
         }
     }
 
-    private boolean checkScanCompleted() {
-        HarborWebHookAction.get().addListener(this);
-        writeLogToConsole(
+    private void initialize() throws Exception {
+        Run<?, ?> run = requireContext(Run.class);
+        Launcher launcher = requireContext(Launcher.class);
+        EnvVars env = requireContext(EnvVars.class);
+        image = new ImageResolver().resolve(waitForHarborWebhookStep.getFullImageName(), run, launcher, env);
+
+        HarborServer server =
+                HarborPluginGlobalConfiguration.getHarborServerByName(waitForHarborWebhookStep.getServer());
+        serverName = server.getName();
+        serverBaseUrl = server.getBaseUrl();
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        SeverityPolicy.ResolvedThreshold resolved = SeverityPolicy.resolve(
+                waitForHarborWebhookStep.getSeverity(),
+                server.getSeverity(),
+                config == null ? null : config.getSeverity());
+        effectiveThreshold = resolved.getThreshold();
+        thresholdSource = resolved.getSource();
+        scanStartedAt = System.currentTimeMillis();
+        deadlineEpochMillis =
+                scanStartedAt + DurationParser.parseMillisOrDefault(waitForHarborWebhookStep.getTimeout());
+
+        writeLog(
+                "Using acceptable severity threshold '%s' (%s)%n",
+                effectiveThreshold.getSeverity(), thresholdSource.getDisplayName());
+        String artifactUrl = HarborUrlBuilder.artifactUrl(serverBaseUrl, image);
+        if (!artifactUrl.isEmpty()) {
+            run.addOrReplaceAction(new HarborBuildBadgeAction(artifactUrl));
+        }
+    }
+
+    private boolean checkScanStatus() {
+        synchronized (this) {
+            if (completed) {
+                return true;
+            }
+        }
+        writeLog(
                 "Checking scan status of Harbor artifact '%s' on server '%s'%n",
                 image.getImageName(), image.getRegistry());
-
+        HarborServer server = HarborPluginGlobalConfiguration.getHarborServerByName(serverName);
+        StandardUsernamePasswordCredentials credentials = getCredentials();
+        ScanOutcome outcome;
         try {
-            HarborServer harborServer =
-                    HarborPluginGlobalConfiguration.getHarborServerByName(waitForHarborWebhookStep.getServer());
-            HarborClientImpl harborAPIClient = new HarborClientImpl(
-                    harborServer.getBaseUrl(),
-                    getCredentials(waitForHarborWebhookStep.getCredentialsId()),
-                    harborServer.isSkipTlsVerify(),
-                    harborServer.isDebugLogging());
-            HashMap<String, String> extraParams = new HashMap<String, String>() {
-                {
-                    put("with_scan_overview", "true");
-                    put("page_size", "15");
-                    put("page", "1");
-                }
-            };
-            Artifact artifact = harborAPIClient.getArtifact(
-                    image.getProjects(), image.getRepository(), image.getImageDigest(), extraParams);
-
-            logger.info(artifact.toString());
-            HashMap<String, NativeReportSummary> scanOverview = artifact.getScanOverview();
-            if (scanOverview != null && !scanOverview.isEmpty()) {
-                NativeReportSummary nativeReportSummary =
-                        scanOverview.get(HarborConstants.HarborVulnerabilityReportV11MimeType);
-                return checkScanStatus(nativeReportSummary.getScanStatus(), nativeReportSummary.getSeverity(), true);
+            outcome = new HarborScanService().fetchScanOutcome(server, credentials, image);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
             }
-            writeLogToConsole(
-                    "The Artifact api cannot get scan overview, Please check whether you have enabled image scanning.");
+            String message = "Failed to query Harbor scan status for '" + image.getImageName() + "': " + describe(e);
+            complete(
+                    null,
+                    new AbortException(message),
+                    buildReport(
+                            null,
+                            new HarborScanService.FindingResult(Collections.emptyList(), false),
+                            ReportDecision.ERROR,
+                            true,
+                            message));
+            return true;
+        }
+        if (outcome == null) {
+            writeLog(
+                    "The Artifact api cannot get scan overview, Please check whether you have enabled image scanning.%n");
             return false;
-        } catch (NoSuchAlgorithmException | KeyManagementException e) {
-            throw new HarborException("Connect to harbor server Failed.", e);
-        } catch (IOException e) {
-            throw new HarborException("Interrupted on checkScanCompleted.", e);
         }
+        vulnerabilityAdditionAvailable = outcome.isVulnerabilityAdditionAvailable();
+        return evaluateOutcome(outcome);
     }
 
-    private StandardUsernamePasswordCredentials getCredentials(String credentialsId) {
-        return CredentialsProvider.findCredentialById(
-                credentialsId,
-                StandardUsernamePasswordCredentials.class,
-                Objects.requireNonNull(getContextClass(Run.class)),
-                Collections.emptyList());
-    }
-
-    public boolean checkScanStatus(VulnerabilityScanStatus scanStatus, Severity severity, boolean onStart) {
-        writeLogToConsole("Harbor artifact '%s' scan result is '%s'%n", image.getImageName(), scanStatus);
-        switch (scanStatus) {
-            case SUCCESS:
-                writeLogToConsole(
-                        "Harbor artifact '%s' scan completed. Severity is %s%n", image.getImageName(), severity);
-                handleSeverity(severity);
+    private boolean evaluateOutcome(ScanOutcome outcome) {
+        synchronized (this) {
+            if (completed) {
                 return true;
-            case STOPPED:
-            case ERROR:
-            case NOT_SCANNED:
-                HarborException exception =
-                        new HarborException("Trivy analysis '" + image.getImageName() + "' failed: " + scanStatus);
-                if (onStart) {
-                    throw exception;
-                } else {
-                    getContext().onFailure(exception);
-                    return true;
-                }
-            default:
-                if (onStart) {
-                    return false;
-                } else {
-                    throw new IllegalStateException("Unexpected task status: " + scanStatus);
-                }
+            }
         }
-    }
+        writeLog(
+                "Harbor artifact '%s' scan result is '%s'%n",
+                image.getImageName(), outcome.getScanStatus().getDisplayValue());
+        if (outcome.getScanStatus().isPending()) {
+            return false;
+        }
+        if (outcome.getScanStatus().isFailure()) {
+            String message = "Trivy analysis '" + image.getImageName() + "' failed: "
+                    + outcome.getScanStatus().getDisplayValue();
+            complete(
+                    null,
+                    new AbortException(message),
+                    buildReport(
+                            outcome,
+                            new HarborScanService.FindingResult(Collections.emptyList(), false),
+                            ReportDecision.ERROR,
+                            true,
+                            message));
+            return true;
+        }
 
-    private void handleSeverity(Severity severity) {
-        Severity severityConfig = waitForHarborWebhookStep.getSeverity();
-        List<Severity> severityList = Arrays.asList(Severity.values());
-        List<Severity> severityConfigList =
-                severityList.subList(severityList.indexOf(severityConfig), severityList.size());
-        boolean isRisk = severityConfigList.contains(severity);
-
-        if (waitForHarborWebhookStep.isAbortPipeline() && isRisk) {
-            getContext().onFailure(new AbortException("Pipeline aborted due to severity failure: " + severity));
+        Severity severity = outcome.getSeverity() == null ? Severity.Unknown : outcome.getSeverity();
+        writeLog("Harbor artifact '%s' scan completed. Severity is %s%n", image.getImageName(), severity.getSeverity());
+        boolean risk = SeverityPolicy.isRisk(severity, effectiveThreshold);
+        ReportDecision decision =
+                SeverityPolicy.decide(severity, effectiveThreshold, waitForHarborWebhookStep.isAbortPipeline());
+        HarborScanService.FindingResult findings = fetchFindings();
+        ScanReport report = buildReport(outcome, findings, decision, risk, null);
+        if (decision == ReportDecision.FAILED) {
+            complete(
+                    null,
+                    new AbortException("Pipeline aborted due to severity failure: " + severity.getSeverity()),
+                    report);
         } else {
-            getContext().onSuccess(severity);
+            complete(severity, null, report);
+        }
+        return true;
+    }
+
+    private HarborScanService.FindingResult fetchFindings() {
+        if (!vulnerabilityAdditionAvailable) {
+            return new HarborScanService.FindingResult(Collections.emptyList(), false);
+        }
+        try {
+            HarborServer server = HarborPluginGlobalConfiguration.getHarborServerByName(serverName);
+            return new HarborScanService()
+                    .fetchFindings(server, getCredentials(), image, HarborScanService.MAX_STORED_FINDINGS);
+        } catch (Exception e) {
+            logger.log(Level.FINE, "Unable to fetch Harbor vulnerability details for " + image.getImageName(), e);
+            return new HarborScanService.FindingResult(Collections.emptyList(), false);
         }
     }
 
-    private void validateWebhookAndCheckSeverityIfValid(HarborWebhookEvent harborWebhookEvent, boolean onStart) {
-        HarborWebHookAction.get().removeListener(this);
-        if (validateWebhook(harborWebhookEvent)) {
-            // only execute the checkScanStatus if the webhook is found to be valid (getContext().onFailure() does not
-            // interrupt execution)
-            Resource[] resources =
-                    harborWebhookEvent.getWebhookEventPayload().getEventData().getResources();
-            for (Resource resource : resources) {
-                HashMap<String, NativeReportSummary> scanOverview = resource.getScanOverview();
-                if (scanOverview != null) {
-                    NativeReportSummary nativeReportSummary =
-                            scanOverview.get(HarborConstants.HarborVulnerabilityReportV11MimeType);
-                    checkScanStatus(nativeReportSummary.getScanStatus(), nativeReportSummary.getSeverity(), onStart);
-                } else {
-                    throw new HarborException("The harbor webhook payload exception, Unable to get scan overview.");
+    private ScanReport buildReport(
+            ScanOutcome outcome,
+            HarborScanService.FindingResult findings,
+            ReportDecision decision,
+            boolean risk,
+            String message) {
+        ScanReport.Builder builder = ScanReport.builder()
+                .server(serverName, serverBaseUrl)
+                .image(image)
+                .outcome(outcome)
+                .scanStatus(outcome == null ? ScanStatus.UNKNOWN : outcome.getScanStatus())
+                .startedAt(scanStartedAt)
+                .endedAt(System.currentTimeMillis())
+                .policy(effectiveThreshold, thresholdSource, waitForHarborWebhookStep.isAbortPipeline(), risk)
+                .decision(decision)
+                .harborArtifactUrl(HarborUrlBuilder.artifactUrl(serverBaseUrl, image))
+                .findings(
+                        findings == null ? Collections.emptyList() : findings.getFindings(),
+                        findings != null && findings.isTruncated())
+                .message(message);
+        return builder.build();
+    }
+
+    private void complete(Object successValue, Throwable failure, ScanReport report) {
+        synchronized (this) {
+            if (completed) {
+                return;
+            }
+            completed = true;
+            waiting = false;
+        }
+        cancelTimeout();
+        HarborWebHookAction action = HarborWebHookAction.get();
+        if (action != null) {
+            action.removeListener(this);
+        }
+        endPauseIfNeeded();
+        recordReport(report);
+        if (failure != null) {
+            getContext().onFailure(failure);
+        } else {
+            getContext().onSuccess(successValue);
+        }
+    }
+
+    private void recordReport(ScanReport report) {
+        try {
+            Run<?, ?> run = getContext().get(Run.class);
+            ScanReportRecorder.record(run, report);
+        } catch (Exception e) {
+            logger.log(Level.FINE, "Unable to attach Harbor scan report to build", e);
+        }
+    }
+
+    private void endPauseIfNeeded() {
+        synchronized (this) {
+            if (!paused) {
+                return;
+            }
+            paused = false;
+        }
+        try {
+            FlowNode node = getContext().get(FlowNode.class);
+            if (node != null) {
+                PauseAction.endCurrentPause(node);
+            }
+        } catch (Exception e) {
+            logger.log(Level.FINE, "Unable to end Harbor scan pause action", e);
+        }
+    }
+
+    private boolean handleWebhookEventLocked(HarborWebhookEvent event) {
+        if (event == null || image == null) {
+            return false;
+        }
+        if (!validateWebhook(event)) {
+            return false;
+        }
+        EventType eventType = event.getWebhookEventPayload().getType();
+        if (eventType != EventType.SCANNING_COMPLETED) {
+            logger.fine("Ignoring Harbor webhook event type " + eventType);
+            return false;
+        }
+        List<Resource> matchingResources = event.getResourcesForDigest(image.getImageDigest());
+        if (matchingResources.isEmpty()) {
+            logger.fine("Ignoring Harbor webhook event for a different digest");
+            return false;
+        }
+
+        List<ScanOutcome> outcomes = new ArrayList<>();
+        for (Resource resource : matchingResources) {
+            NativeReportSummary summary = ScanOverviewResolver.select(resource.getScanOverview());
+            if (summary == null) {
+                String message = "The harbor webhook payload exception, Unable to get scan overview.";
+                complete(
+                        null,
+                        new AbortException(message),
+                        buildReport(
+                                null,
+                                new HarborScanService.FindingResult(Collections.emptyList(), false),
+                                ReportDecision.ERROR,
+                                true,
+                                message));
+                return true;
+            }
+            outcomes.add(ScanOverviewResolver.toOutcome(summary));
+        }
+
+        for (ScanOutcome outcome : outcomes) {
+            if (outcome.getScanStatus().isFailure()) {
+                return evaluateOutcome(outcome);
+            }
+        }
+        ScanOutcome aggregate = null;
+        for (ScanOutcome outcome : outcomes) {
+            if (outcome.getScanStatus() == ScanStatus.SUCCESS) {
+                if (aggregate == null || severityRank(outcome.getSeverity()) > severityRank(aggregate.getSeverity())) {
+                    aggregate = outcome;
                 }
             }
+        }
+        if (aggregate == null) {
+            // Still pending: keep the listener and timeout in place without ending the pause.
+            return false;
+        }
+        return evaluateOutcome(aggregate);
+    }
+
+    private static int severityRank(Severity severity) {
+        if (severity == null) {
+            return Integer.MAX_VALUE;
+        }
+        switch (severity) {
+            case Critical:
+                return 6;
+            case High:
+                return 5;
+            case Medium:
+                return 4;
+            case Low:
+                return 3;
+            case Negligible:
+                return 2;
+            case Unknown:
+                return 1;
+            case None:
+            default:
+                return 0;
+        }
+    }
+
+    private void registerListener() {
+        HarborWebHookAction action = HarborWebHookAction.get();
+        if (action != null) {
+            action.addListener(this);
         }
     }
 
     private boolean validateWebhook(HarborWebhookEvent harborWebhookEvent) {
-        return true;
+        if (harborWebhookEvent == null
+                || harborWebhookEvent.getWebhookEventPayload() == null
+                || harborWebhookEvent.getWebhookEventPayload().getType() != EventType.SCANNING_COMPLETED) {
+            return false;
+        }
+        try {
+            HarborWebhookEvent.validate(harborWebhookEvent.getWebhookEventPayload());
+        } catch (IllegalArgumentException e) {
+            logger.fine("Rejected invalid Harbor webhook event: " + e.getMessage());
+            return false;
+        }
+        return image != null
+                && !harborWebhookEvent
+                        .getResourcesForDigest(image.getImageDigest())
+                        .isEmpty();
+    }
+
+    private void scheduleTimeout() {
+        cancelTimeout();
+        if (isCompleted()) {
+            return;
+        }
+        if (deadlineEpochMillis <= 0) {
+            deadlineEpochMillis = System.currentTimeMillis()
+                    + DurationParser.parseMillisOrDefault(waitForHarborWebhookStep.getTimeout());
+        }
+        long delay = Math.max(0L, deadlineEpochMillis - System.currentTimeMillis());
+        timeoutFuture = TimeoutScheduler.schedule(this::onTimeout, delay);
+    }
+
+    private void cancelTimeout() {
+        ScheduledFuture<?> future = timeoutFuture;
+        if (future != null) {
+            future.cancel(false);
+            timeoutFuture = null;
+        }
+    }
+
+    private void onTimeout() {
+        if (isCompleted()) {
+            return;
+        }
+        String message = String.format(
+                "Timed out waiting for Harbor scan result for image '%s' after %s",
+                image == null ? "<unknown>" : image.getImageName(), waitForHarborWebhookStep.getTimeout());
+        complete(
+                null,
+                new AbortException(message),
+                buildReport(
+                        null,
+                        new HarborScanService.FindingResult(Collections.emptyList(), false),
+                        ReportDecision.TIMED_OUT,
+                        true,
+                        message));
+    }
+
+    private StandardUsernamePasswordCredentials getCredentials() {
+        String credentialsId = waitForHarborWebhookStep.getCredentialsId();
+        if (credentialsId == null || credentialsId.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            Run<?, ?> run = getContext().get(Run.class);
+            if (run == null) {
+                return null;
+            }
+            return CredentialsProvider.findCredentialById(
+                    credentialsId, StandardUsernamePasswordCredentials.class, run, Collections.emptyList());
+        } catch (Exception e) {
+            logger.log(Level.FINE, "Unable to resolve Harbor credentials", e);
+            return null;
+        }
+    }
+
+    private static String describe(Throwable throwable) {
+        if (throwable == null) {
+            return "unknown error";
+        }
+        if (throwable instanceof HarborRequestException) {
+            return "Harbor API request failed with HTTP " + ((HarborRequestException) throwable).getHttpCode();
+        }
+        if (throwable instanceof HarborException) {
+            return throwable.getMessage() == null ? throwable.getClass().getSimpleName() : throwable.getMessage();
+        }
+        String message = throwable.getMessage();
+        return message == null || message.isEmpty() ? throwable.getClass().getSimpleName() : message;
     }
 
     @Override
     public void stop(@NonNull Throwable cause) throws Exception {
-        PauseAction.endCurrentPause(getContextClass(FlowNode.class));
-        HarborWebHookAction.get().removeListener(this);
+        cancelTimeout();
+        endPauseIfNeeded();
+        HarborWebHookAction action = HarborWebHookAction.get();
+        if (action != null) {
+            action.removeListener(this);
+        }
         super.stop(cause);
     }
 
     @Override
     public void onResume() {
-        HarborWebHookAction.get().addListener(this);
+        registerListener();
+        scheduleTimeout();
         try {
-            checkScanCompleted();
+            boolean resumeNeeded;
+            synchronized (this) {
+                resumeNeeded = !completed;
+                if (resumeNeeded) {
+                    paused = true;
+                    waiting = true;
+                }
+            }
+            if (resumeNeeded && !checkScanStatus() && !isCompleted()) {
+                synchronized (this) {
+                    if (!completed) {
+                        HarborWebhookEvent cached =
+                                HarborWebHookAction.get().getWebhookEventForDigest(image.getImageDigest());
+                        if (cached != null) {
+                            handleWebhookEventLocked(cached);
+                        }
+                    }
+                }
+            }
             super.onResume();
         } catch (Exception e) {
-            throw new IllegalStateException("Unable to restore step", e);
+            throw new IllegalStateException("Unable to restore Harbor webhook step", e);
         }
     }
 
     @Override
     public void accept(HarborWebhookEvent harborWebhookEvent) {
-        if (harborWebhookEvent.getDigest().equals(image.getImageDigest())) {
-            EventType eventType = harborWebhookEvent.getWebhookEventPayload().getType();
-            if (eventType == EventType.SCANNING_COMPLETED) {
-                try {
-                    logger.info(String.format(
-                            "Handle %s's Harbor Webhook event(%s)%n", harborWebhookEvent.getImageName(), eventType));
-                    HarborWebHookAction.getEventCache().put(harborWebhookEvent.getDigest(), harborWebhookEvent);
-                    PauseAction.endCurrentPause(getContextClass(FlowNode.class));
-                    validateWebhookAndCheckSeverityIfValid(harborWebhookEvent, false);
-                } catch (IOException e) {
-                    getContext().onFailure(e);
-                    throw new IllegalStateException(e);
-                }
-            } else {
-                logger.info(String.format(
-                        "Ignore %s's Harbor Webhook event(%s)%n", harborWebhookEvent.getImageName(), eventType));
+        if (harborWebhookEvent == null || image == null || isCompleted()) {
+            return;
+        }
+        if (harborWebhookEvent.getResourcesForDigest(image.getImageDigest()).isEmpty()) {
+            logger.fine("Ignoring Harbor webhook event for a different image digest");
+            return;
+        }
+        EventType eventType = harborWebhookEvent.getWebhookEventPayload() == null
+                ? null
+                : harborWebhookEvent.getWebhookEventPayload().getType();
+        if (eventType != EventType.SCANNING_COMPLETED) {
+            logger.fine("Ignoring Harbor webhook event type " + eventType);
+            return;
+        }
+        logger.info("Handling Harbor webhook event for " + harborWebhookEvent.getImageName());
+        HarborWebHookAction.getEventCache().put(image.getImageDigest(), harborWebhookEvent);
+        synchronized (this) {
+            if (completed) {
+                return;
             }
-        } else {
-            logger.info("harborWebhookEvent::getDigest: " + harborWebhookEvent.getDigest());
-            logger.warning(
-                    "Ignore docker image: " + image.getImageName() + ", digest: " + image.getImageDigest() + ".");
+            if (!waiting) {
+                // start() is still checking Harbor; it will consume the cached event before pausing.
+                return;
+            }
+            handleWebhookEventLocked(harborWebhookEvent);
         }
     }
 
-    private void writeLogToConsole(String msg, Object... args) {
-        getContextClass(TaskListener.class).getLogger().printf(msg, args);
+    private synchronized boolean isCompleted() {
+        return completed;
     }
 
-    private <T> T getContextClass(Class<T> contextClass) {
+    private void writeLog(String msg, Object... args) {
         try {
-            return Optional.ofNullable(getContext().get(contextClass))
-                    .orElseThrow(() -> new IllegalStateException(
-                            String.format("Could not get %s from the Jenkins context", contextClass.getName())));
-        } catch (IOException | IllegalStateException e) {
-            getContext().onFailure(e);
-            throw new IllegalStateException(e);
+            TaskListener listener = getContext().get(TaskListener.class);
+            if (listener != null) {
+                listener.getLogger().printf(msg, args);
+            }
+        } catch (Exception e) {
+            logger.log(Level.FINE, "Unable to write Harbor step log", e);
+        }
+    }
+
+    private <T> T requireContext(Class<T> contextClass) {
+        try {
+            T value = getContext().get(contextClass);
+            if (value == null) {
+                throw new IllegalStateException(
+                        String.format("Could not get %s from the Jenkins context", contextClass.getName()));
+            }
+            return value;
+        } catch (IOException e) {
+            throw new IllegalStateException("Unable to read Jenkins context " + contextClass.getName(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            getContext().onFailure(e);
-            throw new IllegalStateException(e);
+            throw new IllegalStateException("Interrupted reading Jenkins context " + contextClass.getName(), e);
         }
     }
 }

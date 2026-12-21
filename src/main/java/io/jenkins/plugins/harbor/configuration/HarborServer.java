@@ -8,6 +8,7 @@ import hudson.model.Descriptor;
 import hudson.security.ACL;
 import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
+import io.jenkins.plugins.harbor.client.models.Severity;
 import java.io.Serializable;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -27,6 +28,7 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
     private String webhookSecretId;
     private boolean skipTlsVerify = false;
     private boolean debugLogging = false;
+    private Severity severity;
 
     @DataBoundConstructor
     public HarborServer(
@@ -83,6 +85,16 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
         this.debugLogging = debugLogging;
     }
 
+    /** Optional per-server acceptable severity override; {@code null} uses the global default. */
+    public Severity getSeverity() {
+        return severity;
+    }
+
+    @DataBoundSetter
+    public void setSeverity(Severity severity) {
+        this.severity = severity;
+    }
+
     @Extension
     public static class DescriptorImpl extends Descriptor<HarborServer> {
         /**
@@ -96,11 +108,31 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
             if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
                 return FormValidation.error("You do not have sufficient permissions.");
             }
-
+            if (value == null || value.trim().isEmpty()) {
+                return FormValidation.error("Harbor base URL is required.");
+            }
             try {
-                new URL(value);
+                URL url = new URL(value.trim());
+                String protocol = url.getProtocol();
+                if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
+                    return FormValidation.error("Harbor base URL must use http or https.");
+                }
+                if (url.getHost() == null || url.getHost().isEmpty()) {
+                    return FormValidation.error("Harbor base URL must include a host.");
+                }
             } catch (MalformedURLException e) {
                 return FormValidation.error("Invalid URL: " + e.getMessage());
+            }
+            return FormValidation.ok();
+        }
+
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
+        public static FormValidation doCheckName(@QueryParameter String value) {
+            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return FormValidation.error("You do not have sufficient permissions.");
+            }
+            if (value == null || value.trim().isEmpty()) {
+                return FormValidation.error("Harbor server name is required.");
             }
             return FormValidation.ok();
         }
@@ -119,6 +151,21 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
                             StringCredentials.class,
                             Collections.emptyList(),
                             CredentialsMatchers.always());
+        }
+
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
+        public ListBoxModel doFillSeverityItems(@QueryParameter String severity) {
+            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return new ListBoxModel();
+            }
+            ListBoxModel items = new ListBoxModel();
+            items.add(new ListBoxModel.Option("Use global default", ""));
+            for (Severity value :
+                    new Severity[] {Severity.Critical, Severity.High, Severity.Medium, Severity.Low, Severity.Negligible
+                    }) {
+                items.add(value.getSeverity(), value.getSeverity());
+            }
+            return items;
         }
 
         @Override

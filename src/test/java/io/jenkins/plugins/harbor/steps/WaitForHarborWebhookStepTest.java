@@ -1,21 +1,29 @@
 package io.jenkins.plugins.harbor.steps;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
 import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
+import hudson.util.Secret;
+import io.jenkins.plugins.harbor.action.HarborScanReportAction;
+import io.jenkins.plugins.harbor.action.HarborWebHookAction;
+import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import io.jenkins.plugins.harbor.configuration.HarborServer;
+import io.jenkins.plugins.harbor.domain.ReportDecision;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.concurrent.TimeUnit;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
+import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
@@ -39,6 +47,7 @@ public class WaitForHarborWebhookStepTest {
     public JenkinsRule jenkins = new JenkinsRule();
 
     private MockWebServer server;
+    private int jobCounter;
 
     @Before
     public void setUp() throws Exception {
@@ -49,13 +58,9 @@ public class WaitForHarborWebhookStepTest {
         server = new MockWebServer();
         server.start();
 
-        String baseUrl = server.url("/api/v2.0").toString();
-        if (baseUrl.endsWith("/")) {
-            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
-        }
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
-        config.setServers(Collections.singletonList(new HarborServer("test-harbor", baseUrl, null, false, false)));
-        config.save();
+        config.setSeverity(Severity.High);
+        configureServer(null, null);
 
         SystemCredentialsProvider.getInstance()
                 .getCredentials()
@@ -69,24 +74,90 @@ public class WaitForHarborWebhookStepTest {
     }
 
     private String pipelineScript(String severity, boolean abortPipeline) {
+        return pipelineScript(severity, abortPipeline, null, null);
+    }
+
+    private String pipelineScript(String severity, boolean abortPipeline, String timeout, String fullImageName) {
+        StringBuilder args = new StringBuilder(
+                "server: 'test-harbor', credentialsId: 'harbor-creds', " + "abortPipeline: " + abortPipeline);
+        if (severity != null) {
+            args.append(", severity: '").append(severity).append("'");
+        }
+        if (timeout != null) {
+            args.append(", timeout: '").append(timeout).append("'");
+        }
+        if (fullImageName != null) {
+            args.append(", fullImageName: '").append(fullImageName).append("'");
+        }
         return "node {\n"
                 + "  echo '#12 naming to registry.example.com/library/ubuntu:22.04 using cache done'\n"
                 + "  echo '12345: digest: "
                 + DIGEST
                 + " size: 100'\n"
-                + "  waitForHarborWebHook(server: 'test-harbor', credentialsId: 'harbor-creds',"
-                + " severity: '"
-                + severity
-                + "', abortPipeline: "
-                + abortPipeline
+                + "  waitForHarborWebHook("
+                + args
                 + ")\n"
                 + "}";
     }
 
+    private WorkflowJob createPipelineJob(String severity, boolean abortPipeline) {
+        return createPipelineJob(pipelineScript(severity, abortPipeline));
+    }
+
+    private WorkflowJob createPipelineJob(String script) {
+        try {
+            WorkflowJob job = jenkins.jenkins.createProject(WorkflowJob.class, "harbor-pipeline-" + (++jobCounter));
+            job.setDefinition(new CpsFlowDefinition(script, false));
+            return job;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private WorkflowRun runPipeline(String severity, boolean abortPipeline) throws Exception {
-        WorkflowJob job = jenkins.jenkins.createProject(WorkflowJob.class, "harbor-pipeline");
-        job.setDefinition(new CpsFlowDefinition(pipelineScript(severity, abortPipeline), false));
-        return job.scheduleBuild2(0).get();
+        return createPipelineJob(severity, abortPipeline).scheduleBuild2(0).get();
+    }
+
+    private String mimeArtifactResponse(String mimeType, String scanStatus, String severity, boolean additionLink) {
+        return "{\"id\":1,\"digest\":\""
+                + DIGEST
+                + "\""
+                + (additionLink
+                        ? ",\"addition_links\":{\"vulnerabilities\":{\"href\":\"https://example.invalid/vulns\",\"absolute\":false}}"
+                        : "")
+                + ",\"scan_overview\":{"
+                + "\""
+                + mimeType
+                + "\":{"
+                + "\"scan_status\":\""
+                + scanStatus
+                + "\",\"severity\":\""
+                + severity
+                + "\",\"report_id\":\"report-1\",\"duration\":1234,"
+                + "\"scanner\":{\"name\":\"Trivy\",\"vendor\":\"Aqua Security\",\"version\":\"v0.76.2\"},"
+                + "\"summary\":{\"total\":2,\"fixable\":1,\"summary\":{\"High\":1,\"Low\":1}}}}}}";
+    }
+
+    private String findingsResponse() {
+        return "{\"application/vnd.security.vulnerability.report; version=1.1\":{"
+                + "\"severity\":\"High\",\"vulnerabilities\":[{\"id\":\"CVE-2024-0001\","
+                + "\"package\":\"openssl\",\"version\":\"1.0\",\"fix_version\":\"1.1\","
+                + "\"severity\":\"High\",\"description\":\"Example vulnerability\","
+                + "\"links\":[\"https://example.com/CVE-2024-0001\"]}]}}";
+    }
+
+    private void configureServer(String webhookSecretId, Severity serverSeverity) {
+        String baseUrl = server.url("/api/v2.0").toString();
+        if (baseUrl.endsWith("/")) {
+            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        }
+        HarborServer harborServer = new HarborServer("test-harbor", baseUrl, webhookSecretId, false, false);
+        if (serverSeverity != null) {
+            harborServer.setSeverity(serverSeverity);
+        }
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setServers(Collections.singletonList(harborServer));
+        config.save();
     }
 
     private String artifactResponse(String scanStatus, String severity) {
@@ -136,6 +207,10 @@ public class WaitForHarborWebhookStepTest {
 
         WorkflowRun run = runPipeline("High", false);
         jenkins.assertBuildStatusSuccess(run);
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals(ReportDecision.PASSED_WITH_FINDINGS.name(), report.getDecision());
+        assertTrue(report.isRisk());
     }
 
     @Test
@@ -186,17 +261,265 @@ public class WaitForHarborWebhookStepTest {
         assertEquals(1, server.getRequestCount());
     }
 
+    @Test
+    public void missingWebhookSecretCredentialRejectsWebhook() throws Exception {
+        configureServer("missing-secret", null);
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        WorkflowJob job = createPipelineJob("High", true);
+        java.util.concurrent.Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        server.takeRequest();
+
+        String fixture = readFixture("webhook-scanning-completed.json");
+        assertEquals(HttpURLConnection.HTTP_UNAUTHORIZED, postWebhookResponseCode(fixture, null, null));
+        assertEquals(
+                HttpURLConnection.HTTP_UNAUTHORIZED,
+                postWebhookResponseCode(fixture, "Authorization", "Bearer missing-secret"));
+        // Clean up the paused build so the JenkinsRule teardown does not hang.
+        runFuture.cancel(true);
+    }
+
+    @Test
+    public void forgedWebhookIsRejectedWhenSecretConfigured() throws Exception {
+        SystemCredentialsProvider.getInstance()
+                .getCredentials()
+                .add(new StringCredentialsImpl(
+                        CredentialsScope.GLOBAL, "webhook-secret", null, Secret.fromString("s3cr3t")));
+        configureServer("webhook-secret", null);
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        WorkflowJob job = createPipelineJob("High", true);
+        java.util.concurrent.Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        server.takeRequest();
+
+        String fixture = readFixture("webhook-scanning-completed.json");
+        assertEquals(HttpURLConnection.HTTP_UNAUTHORIZED, postWebhookResponseCode(fixture, null, null));
+        assertEquals(
+                HttpURLConnection.HTTP_UNAUTHORIZED, postWebhookResponseCode(fixture, "Authorization", "Bearer wrong"));
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(fixture, "Authorization", "Bearer s3cr3t"));
+
+        WorkflowRun run = runFuture.get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void malformedWebhookPayloadsReturnBadRequest() throws Exception {
+        assertEquals(
+                HttpURLConnection.HTTP_BAD_REQUEST,
+                postWebhookResponseCode(
+                        "{\"type\":\"SCANNING_COMPLETED\",\"event_data\":{\"resources\":[{\"tag\":\"x\"}],"
+                                + "\"repository\":{\"name\":\"r\",\"namespace\":\"n\"}}}",
+                        null,
+                        null));
+        assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("not-json", null, null));
+        assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("{}", null, null));
+        assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("", null, null));
+    }
+
+    @Test
+    public void legacyMimeTypeScanOverviewIsSupported() throws Exception {
+        String legacyMime = "application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0";
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(mimeArtifactResponse(legacyMime, "Success", "High", false)));
+
+        WorkflowRun run = runPipeline("High", true);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+    }
+
+    @Test
+    public void lostWebhookTimesOutWithReport() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "1s", null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Timed out waiting for Harbor scan result", run);
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals(ReportDecision.TIMED_OUT.name(), report.getDecision());
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void severityPrecedenceStepThenServerThenGlobal() throws Exception {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setSeverity(Severity.Low);
+        config.save();
+        configureServer(null, Severity.High);
+
+        // Server default High wins over global Low: Medium passes.
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Medium")));
+        WorkflowRun serverDefaultRun = runPipeline(null, true);
+        jenkins.assertBuildStatusSuccess(serverDefaultRun);
+        jenkins.assertLogContains("Using acceptable severity threshold 'High' (server default)", serverDefaultRun);
+
+        // No server default: global Low applies, so Medium fails.
+        configureServer(null, null);
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Medium")));
+        WorkflowRun globalDefaultRun = runPipeline(null, true);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, globalDefaultRun);
+        jenkins.assertLogContains("Using acceptable severity threshold 'Low' (global default)", globalDefaultRun);
+
+        // Step severity Critical wins over server High and global Low: Medium passes.
+        configureServer(null, Severity.High);
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Medium")));
+        WorkflowRun stepRun = runPipeline("Critical", true);
+        jenkins.assertBuildStatusSuccess(stepRun);
+        jenkins.assertLogContains("Using acceptable severity threshold 'Critical' (pipeline step)", stepRun);
+    }
+
+    @Test
+    public void successfulScanRecordsReadableReportAndFindings() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(mimeArtifactResponse(MIME_TYPE_V11, "Success", "Low", true)));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(findingsResponse()));
+
+        WorkflowJob job = createPipelineJob("High", true);
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatusSuccess(run);
+
+        HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
+        assertNotNull(action);
+        assertEquals(ReportDecision.PASSED.name(), action.getDecision());
+        assertEquals("Low", action.getSeverity());
+        assertEquals("High", action.getThreshold());
+        assertEquals("PIPELINE_STEP", action.getThresholdSource());
+        assertEquals(DIGEST, action.getDigest());
+        assertEquals("Trivy", action.getScannerName());
+        assertEquals("v0.76.2", action.getScannerVersion());
+        assertEquals(2, action.getTotal());
+        assertEquals(1, action.getFixable());
+        assertEquals(1, action.getFindings().size());
+        assertEquals("CVE-2024-0001", action.getFindings().get(0).getId());
+        assertTrue(
+                action.getHarborArtifactUrl().startsWith(server.url("/harbor/").toString()));
+        assertEquals(2, server.getRequestCount());
+
+        JenkinsRule.WebClient wc = jenkins.createWebClient();
+        String reportJson = wc.goTo("job/" + job.getName() + "/1/harbor-scan-report/json", "application/json")
+                .getWebResponse()
+                .getContentAsString();
+        assertTrue(reportJson.contains("\"decision\":\"PASSED\""));
+        assertTrue(reportJson.contains("CVE-2024-0001"));
+        String apiJson = wc.goTo("job/" + job.getName() + "/1/harbor-scan-report/api/json", "application/json")
+                .getWebResponse()
+                .getContentAsString();
+        assertTrue(apiJson.contains("PASSED"));
+        assertTrue(apiJson.contains(DIGEST));
+        String sarif = wc.goTo("job/" + job.getName() + "/1/harbor-scan-report/sarif", "application/sarif+json")
+                .getWebResponse()
+                .getContentAsString();
+        assertTrue(sarif.contains("\"version\":\"2.1.0\""));
+        assertTrue(sarif.contains("CVE-2024-0001"));
+        java.net.HttpURLConnection pageConnection = (java.net.HttpURLConnection)
+                new URL(jenkins.getURL(), "job/" + job.getName() + "/1/harbor-scan-report/").openConnection();
+        int pageStatus = pageConnection.getResponseCode();
+        String pageContentType = pageConnection.getContentType();
+        String page = pageStatus == 200
+                ? new String(pageConnection.getInputStream().readAllBytes(), StandardCharsets.UTF_8)
+                : new String(pageConnection.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        pageConnection.disconnect();
+        assertTrue("status=" + pageStatus + " contentType=" + pageContentType + " body=" + page, pageStatus == 200);
+        assertTrue(page.contains("Harbor Scan Report"));
+        assertTrue(page.contains("CVE-2024-0001"));
+    }
+
+    @Test
+    public void failedScanRecordsReportWithDecisionFailed() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(mimeArtifactResponse(MIME_TYPE_V11, "Success", "High", false)));
+
+        WorkflowRun run = runPipeline("High", true);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
+        assertNotNull(action);
+        assertEquals(ReportDecision.FAILED.name(), action.getDecision());
+        assertEquals("High", action.getSeverity());
+        assertEquals("High", action.getThreshold());
+    }
+
+    @Test
+    public void scanErrorRecordsReport() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(mimeArtifactResponse(MIME_TYPE_V11, "Error", "Unknown", false)));
+
+        WorkflowRun run = runPipeline("High", true);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Trivy analysis", run);
+        HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
+        assertNotNull(action);
+        assertEquals(ReportDecision.ERROR.name(), action.getDecision());
+        assertEquals("Error", action.getScanStatus());
+    }
+
+    @Test
+    public void multiResourceWebhookCompletesOnceWithHighestSeverity() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        WorkflowJob job = createPipelineJob("High", true);
+        java.util.concurrent.Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        server.takeRequest();
+
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(multiResourceWebhook(), null, null));
+
+        WorkflowRun run = runFuture.get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("scan completed. Severity is Critical", run);
+        jenkins.assertLogContains("Pipeline aborted due to severity failure: Critical", run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+        HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
+        assertNotNull(action);
+        assertEquals("Critical", action.getSeverity());
+    }
+
+    @Test
+    public void listenerRegistrationIsIdempotentAndRemovalWorks() {
+        HarborWebHookAction action = HarborWebHookAction.get();
+        int before = action.getListenerCount();
+        java.util.function.Consumer<io.jenkins.plugins.harbor.action.HarborWebhookEvent> listener = event -> {};
+        action.addListener(listener);
+        action.addListener(listener);
+        assertEquals(before + 1, action.getListenerCount());
+        action.removeListener(listener);
+        assertEquals(before, action.getListenerCount());
+    }
+
     private void postWebhook(String json) throws IOException {
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(json, null, null));
+    }
+
+    private int postWebhookResponseCode(String json, String headerName, String headerValue) throws IOException {
         URL url = new URL(jenkins.getURL(), "harbor-webhook/");
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         connection.setRequestMethod("POST");
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/json");
+        if (headerName != null) {
+            connection.setRequestProperty(headerName, headerValue);
+        }
         try (OutputStream out = connection.getOutputStream()) {
             out.write(json.getBytes(StandardCharsets.UTF_8));
         }
-        assertEquals(HttpURLConnection.HTTP_OK, connection.getResponseCode());
+        int status = connection.getResponseCode();
         connection.disconnect();
+        return status;
+    }
+
+    private static String multiResourceWebhook() {
+        return "{\"type\":\"SCANNING_COMPLETED\",\"operator\":\"admin\","
+                + "\"event_data\":{\"repository\":{\"name\":\"ubuntu\",\"namespace\":\"library\"},"
+                + "\"resources\":[{\"digest\":\"" + DIGEST + "\",\"tag\":\"22.04\","
+                + "\"scan_overview\":{\"application/vnd.security.vulnerability.report; version=1.1\":{"
+                + "\"scan_status\":\"Success\",\"severity\":\"High\"}}},"
+                + "{\"digest\":\"" + DIGEST + "\",\"tag\":\"latest\","
+                + "\"scan_overview\":{\"application/vnd.security.vulnerability.report; version=1.1\":{"
+                + "\"scan_status\":\"Success\",\"severity\":\"Critical\"}}}]}}";
     }
 
     private static String readFixture(String name) {

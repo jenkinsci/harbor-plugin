@@ -105,9 +105,23 @@ jobs:
               -e "s|^\([[:space:]]*\)allow_private_network_access:.*|\1allow_private_network_access: true|" \
               harbor.yml.tmpl > harbor.yml
           # prepare runs in a root-owned container and writes harbor/common/config
-          # files that docker compose reads on the host; run the installer as root
-          # so those generated files are readable.
-          sudo ./install.sh --with-trivy
+          # files that docker compose reads on the host; run it as root so those
+          # generated files are readable. Do not use install.sh: it binds nginx
+          # to 0.0.0.0:80/443, which fails on hosted runners where the egress
+          # `outbound-proxy` holds 127.0.0.2:443 (a wildcard bind conflicts with
+          # any specific-address bind). Bind to loopback instead: the host Docker
+          # daemon reaches Harbor via 127.0.0.1 from /etc/hosts, and containers use
+          # the E2E network alias.
+          sudo ./prepare --with-trivy
+          sudo sed -i -E \
+            -e 's|^([[:space:]]*)- 80:8080$|\1- 127.0.0.1:80:8080|' \
+            -e 's|^([[:space:]]*)- 443:8443$|\1- 127.0.0.1:443:8443|' \
+            docker-compose.yml
+          sudo grep -q '127.0.0.1:443:8443' docker-compose.yml
+          # Defensive hygiene for reused/self-hosted runners; hosted runners are
+          # fresh VMs, so this is normally a no-op.
+          sudo docker compose down -v --remove-orphans 2>/dev/null || true
+          sudo docker compose up -d
           # attach Harbor's nginx to the shared network under the registry hostname
           docker network connect --alias ${HARBOR_HOST} ${E2E_NETWORK} nginx
           # probe Harbor through the shared network (Docker embedded DNS)
@@ -326,7 +340,17 @@ jobs:
         if: failure()
         run: |
           docker ps -a || true
+          sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
           docker logs jenkins-e2e --tail 200 || true
           ls -la harbor/log 2>/dev/null || true
           tail -n 100 harbor/log/core.log 2>/dev/null || true
           tail -n 100 harbor/log/registry.log 2>/dev/null || true
+
+      - name: Stop Harbor and Jenkins
+        if: always()
+        run: |
+          docker rm -f jenkins-e2e 2>/dev/null || true
+          if [ -f harbor/docker-compose.yml ]; then
+            (cd harbor && sudo docker compose down -v --remove-orphans) || true
+          fi
+          docker network rm "${E2E_NETWORK}" 2>/dev/null || true

@@ -85,8 +85,8 @@ jobs:
           sudo systemctl restart docker
           sudo sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done'
           sed -e "s|^hostname:.*|hostname: ${HARBOR_HOST}|" \
-              -e "s|^certificate:.*|certificate: ${PWD}/harbor.crt|" \
-              -e "s|^  private_key:.*|  private_key: ${PWD}/harbor.key|" \
+              -e "s|^\([[:space:]]*\)certificate:.*|\1certificate: ${PWD}/harbor.crt|" \
+              -e "s|^\([[:space:]]*\)private_key:.*|\1private_key: ${PWD}/harbor.key|" \
               harbor.yml.tmpl > harbor.yml
           ./install.sh --with-trivy
           # attach Harbor's nginx to the shared network under the registry hostname

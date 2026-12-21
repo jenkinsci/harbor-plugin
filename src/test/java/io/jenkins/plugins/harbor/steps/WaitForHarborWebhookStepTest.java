@@ -42,6 +42,10 @@ public class WaitForHarborWebhookStepTest {
 
     @Before
     public void setUp() throws Exception {
+        // The webhook event cache is static JVM-wide state; clear it so cached events from a
+        // previous test never leak into the next one.
+        io.jenkins.plugins.harbor.action.HarborWebHookAction.getEventCache().invalidateAll();
+
         server = new MockWebServer();
         server.start();
 
@@ -155,6 +159,31 @@ public class WaitForHarborWebhookStepTest {
         WorkflowRun run = runFuture.get();
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
         jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+    }
+
+    @Test
+    public void cachedWebhookEventShortCircuitsTheWait() throws Exception {
+        // Simulates the webhook having arrived before the step checked the scan status (e.g. the
+        // scan completed while the image was being built). The step must consume the cached event
+        // instead of pausing the pipeline.
+        io.jenkins.plugins.harbor.action.model.WebhookEventPayload payload =
+                io.jenkins.plugins.harbor.util.JsonParser.toJava(
+                        readFixture("webhook-scanning-completed.json"),
+                        io.jenkins.plugins.harbor.action.model.WebhookEventPayload.class);
+        io.jenkins.plugins.harbor.action.HarborWebHookAction.getEventCache()
+                .put(DIGEST, new io.jenkins.plugins.harbor.action.HarborWebhookEvent(payload));
+
+        // Scan still running per the API, but the cached event wins and aborts the build.
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(artifactResponse("Running", "None"))
+                .addHeader("Content-Type", "application/json"));
+
+        WorkflowRun run = runPipeline("High", true);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+        // Exactly one Harbor API call: no pause/resume cycle, no second poll.
+        assertEquals(1, server.getRequestCount());
     }
 
     private void postWebhook(String json) throws IOException {

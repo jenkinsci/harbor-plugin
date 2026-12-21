@@ -44,9 +44,9 @@ jobs:
       E2E_NETWORK: harbor-e2e-${{ matrix.harbor-version }}
       E2E_WEBHOOK_SECRET: e2e-webhook-secret
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -314,7 +314,7 @@ jobs:
 
       - name: Upload scan reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: harbor-e2e-reports-${{ matrix.harbor-version }}
           path: e2e-artifacts/

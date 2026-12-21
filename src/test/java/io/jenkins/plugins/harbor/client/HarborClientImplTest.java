@@ -1,0 +1,158 @@
+package io.jenkins.plugins.harbor.client;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import com.cloudbees.plugins.credentials.CredentialsScope;
+import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
+import io.jenkins.plugins.harbor.action.model.VulnerabilityScanStatus;
+import io.jenkins.plugins.harbor.client.models.Artifact;
+import io.jenkins.plugins.harbor.client.models.NativeReportSummary;
+import io.jenkins.plugins.harbor.client.models.Repository;
+import io.jenkins.plugins.harbor.client.models.Severity;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.ClassRule;
+import org.junit.Test;
+import org.jvnet.hudson.test.JenkinsRule;
+
+/**
+ * Exercises HarborClientImpl against a local fake Harbor (MockWebServer): URL construction, query
+ * parameters, authentication headers, error handling, and response parsing — no real Harbor
+ * required. A JenkinsRule instance is needed because the okhttp client installs a Jenkins proxy
+ * selector that reads the global proxy configuration on every request.
+ */
+public class HarborClientImplTest {
+
+    private static final String ARTIFACT_JSON = "{\"id\":1,\"digest\":\"sha256:a1b2c3\","
+            + "\"scan_overview\":{\"application/vnd.security.vulnerability.report; version=1.1\":"
+            + "{\"scan_status\":\"Success\",\"severity\":\"High\",\"summary\":{\"total\":3,\"fixable\":1}}}}";
+
+    private static final String REPOSITORIES_JSON =
+            "[{\"name\":\"ubuntu\",\"namespace\":\"library\"},{\"name\":\"alpine\",\"namespace\":\"library\"}]";
+
+    @ClassRule
+    public static JenkinsRule jenkins = new JenkinsRule();
+
+    private MockWebServer server;
+
+    @Before
+    public void setUp() throws IOException {
+        server = new MockWebServer();
+        server.start();
+    }
+
+    @After
+    public void tearDown() throws IOException {
+        server.shutdown();
+    }
+
+    private String baseUrl() {
+        String url = server.url("/api/v2.0").toString();
+        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    }
+
+    private HarborClientImpl client(boolean withCredentials) throws Exception {
+        return new HarborClientImpl(
+                baseUrl(),
+                withCredentials
+                        ? new UsernamePasswordCredentialsImpl(
+                                CredentialsScope.GLOBAL, "harbor-creds", null, "harbor-admin", "Harbor12345")
+                        : null,
+                false,
+                false);
+    }
+
+    @Test
+    public void getArtifactBuildsUrlQueryAndHeaders() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(ARTIFACT_JSON)
+                .addHeader("Content-Type", "application/json"));
+
+        Map<String, String> extraParams = new HashMap<>();
+        extraParams.put("with_scan_overview", "true");
+        extraParams.put("page_size", "15");
+        extraParams.put("page", "1");
+
+        Artifact artifact = client(false).getArtifact("library", "ubuntu", "sha256:a1b2c3", extraParams);
+
+        assertEquals("sha256:a1b2c3", artifact.getDigest());
+        NativeReportSummary summary =
+                artifact.getScanOverview().get("application/vnd.security.vulnerability.report; version=1.1");
+        assertEquals(VulnerabilityScanStatus.SUCCESS, summary.getScanStatus());
+        assertEquals(Severity.High, summary.getSeverity());
+        assertEquals(3, summary.getSummary().getTotal());
+
+        RecordedRequest request = server.takeRequest();
+        // UriTemplate percent-encodes the colon in the digest reference; Harbor decodes it server-side.
+        assertEquals(
+                "/api/v2.0/projects/library/repositories/ubuntu/artifacts/sha256%3Aa1b2c3",
+                request.getPath().split("\\?")[0]);
+        String query = request.getPath().split("\\?", 2)[1];
+        assertTrue(query.contains("with_scan_overview=true"));
+        assertTrue(query.contains("page_size=15"));
+        assertTrue(query.contains("page=1"));
+        assertTrue(request.getHeader("X-Accept-Vulnerabilities")
+                .contains("application/vnd.security.vulnerability.report; version=1.1"));
+        assertNull(request.getHeader("Authorization"));
+    }
+
+    @Test
+    public void getArtifactSendsBasicAuthWhenCredentialsProvided() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(ARTIFACT_JSON)
+                .addHeader("Content-Type", "application/json"));
+
+        client(true).getArtifact("library", "ubuntu", "sha256:a1b2c3", null);
+
+        RecordedRequest request = server.takeRequest();
+        String expected = "Basic "
+                + Base64.getEncoder().encodeToString("harbor-admin:Harbor12345".getBytes(StandardCharsets.UTF_8));
+        assertEquals(expected, request.getHeader("Authorization"));
+    }
+
+    @Test
+    public void listAllRepositoriesParsesArray() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(REPOSITORIES_JSON)
+                .addHeader("Content-Type", "application/json"));
+
+        Repository[] repositories = client(false).listAllRepositories();
+        assertArrayEquals(
+                new String[] {"ubuntu", "alpine"}, new String[] {repositories[0].getName(), repositories[1].getName()});
+        assertEquals("/api/v2.0/repositories", server.takeRequest().getPath());
+    }
+
+    @Test
+    public void nonSuccessResponseThrowsHarborRequestException() throws Exception {
+        server.enqueue(
+                new MockResponse().setResponseCode(404).setBody("{\"errors\":[{\"message\":\"artifact not found\"}]}"));
+
+        HarborRequestException exception = assertThrows(HarborRequestException.class, () -> client(false)
+                .getArtifact("library", "ubuntu", "sha256:missing", null));
+        assertEquals(404, exception.getHttpCode());
+        assertTrue(exception.getMessage().contains("artifact not found"));
+    }
+
+    @Test
+    public void pingReturnsResponseBody() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("Pong"));
+
+        assertEquals("Pong", client(false).getPing());
+        assertEquals("/api/v2.0/ping", server.takeRequest().getPath());
+    }
+}

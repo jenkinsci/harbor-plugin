@@ -20,15 +20,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: e2e-${{ matrix.harbor-version }}
-  cancel-in-progress: false
-
 jobs:
   e2e:
     name: e2e (${{ matrix.harbor-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    concurrency:
+      group: e2e-${{ matrix.harbor-version }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -233,7 +232,7 @@ jobs:
             exit 1
           }
 
-          # Success path: current alpine:3.20 base with threshold High must pass.
+          # Success path: empty scratch image with threshold High must pass.
           success_result=$(wait_for_job e2e-success | tail -n 1)
           success_console=$(curl -s -u "admin:${PASS}" -b /tmp/cookies http://localhost:8080/job/e2e-success/lastBuild/consoleText)
           echo "${success_console}"

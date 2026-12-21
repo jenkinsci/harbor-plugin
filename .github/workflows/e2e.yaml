@@ -1,0 +1,165 @@
+# End-to-end test: real Harbor + the sample pipeline from src/test/pipeline/.
+#
+# Installs a pinned Harbor release on the runner, builds a Jenkins image containing
+# the plugin under test, runs src/test/pipeline/Jenkinsfile.groovy against Harbor,
+# and asserts the scan result travels back through the webhook into the build.
+#
+# Manual trigger only: the full Harbor stack is heavy (~15-25 min). Run it when
+# changing pipeline-facing behavior, the Harbor client, or before a release.
+name: E2E
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HARBOR_VERSION: v2.15.5
+      HARBOR_HOST: harbor.example.com
+      HARBOR_PROJECT: beijing
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build plugin
+        run: mvn -B -ntp package -DskipTests
+
+      - name: Prepare host (registry hostname + docker insecure-registries)
+        run: |
+          echo "127.0.0.1 ${HARBOR_HOST}" | sudo tee -a /etc/hosts >/dev/null
+          if [ -f /etc/docker/daemon.json ]; then
+            sudo jq --arg r "${HARBOR_HOST}" \
+              '.["insecure-registries"] = ((.["insecure-registries"] // []) + [$r] | unique)' \
+              /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json >/dev/null
+          else
+            echo "{\"insecure-registries\": [\"${HARBOR_HOST}\"]}" | sudo tee /etc/docker/daemon.json >/dev/null
+          fi
+          sudo systemctl restart docker
+          sudo sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done'
+
+      - name: Install Harbor
+        run: |
+          curl -sSL -o harbor.tgz \
+            "https://github.com/goharbor/harbor/releases/download/${HARBOR_VERSION}/harbor-offline-installer-${HARBOR_VERSION}.tgz"
+          tar xzf harbor.tgz
+          cd harbor
+          # self-signed certificate for the registry hostname
+          openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+            -keyout harbor.key -out harbor.crt -subj "/CN=${HARBOR_HOST}"
+          sed -e "s|^hostname:.*|hostname: ${HARBOR_HOST}|" \
+              -e "s|^certificate:.*|certificate: ${PWD}/harbor.crt|" \
+              -e "s|^key:.*|key: ${PWD}/harbor.key|" \
+              harbor.yml.tmpl > harbor.yml
+          ./install.sh --with-trivy
+          status=""
+          for _ in $(seq 1 60); do
+            status=$(curl -sk "https://${HARBOR_HOST}/api/v2.0/health" | jq -r '.status // empty' 2>/dev/null) || true
+            [ "${status}" = "healthy" ] && break
+            sleep 10
+          done
+          if [ "${status}" != "healthy" ]; then
+            echo "Harbor did not become healthy"
+            exit 1
+          fi
+
+      - name: Create Harbor project and webhook
+        run: |
+          curl -sfk -u admin:Harbor12345 -X POST "https://${HARBOR_HOST}/api/v2.0/projects" \
+            -H 'Content-Type: application/json' \
+            -d "{\"project_name\": \"${HARBOR_PROJECT}\", \"public\": true}"
+          # The webhook target resolves the Jenkins container by name over Harbor's
+          # compose network (connected in the "Start Jenkins" step).
+          curl -sfk -u admin:Harbor12345 \
+            -X POST "https://${HARBOR_HOST}/api/v2.0/projects/${HARBOR_PROJECT}/webhook/policies" \
+            -H 'Content-Type: application/json' \
+            -d '{"name": "jenkins-e2e", "enabled": true, "event_types": ["SCANNING_COMPLETED"], "targets": [{"name": "jenkins-e2e", "type": "http", "address": "http://jenkins-e2e:8080/harbor-webhook/"}]}'
+
+      - name: Build e2e Jenkins image
+        run: |
+          mkdir -p target/e2e
+          cp target/harbor-*.hpi target/e2e/harbor.hpi
+          docker build -t harbor-e2e-jenkins -f src/test/pipeline/jenkins.Dockerfile target/e2e
+
+      - name: Start Jenkins
+        run: |
+          mkdir -p "${HOME}/e2e-jenkins-home"
+          docker run -d --name jenkins-e2e -u root -p 8080:8080 \
+            -e E2E_GIT_REPOSITORY="https://github.com/${GITHUB_REPOSITORY}.git" \
+            -e E2E_BRANCH="${GITHUB_REF_NAME}" \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "${HOME}/e2e-jenkins-home:/var/jenkins_home" \
+            harbor-e2e-jenkins
+          # let the Harbor containers resolve the Jenkins container by name
+          HARBOR_NETWORK=$(docker network ls --format '{{.Name}}' | grep -E '^harbor' | head -1)
+          docker network connect "${HARBOR_NETWORK}" jenkins-e2e
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:8080/login >/dev/null 2>&1 && break
+            sleep 5
+          done
+          curl -sf http://localhost:8080/login >/dev/null || { echo "Jenkins did not start"; docker logs jenkins-e2e; exit 1; }
+
+      - name: Configure Jenkins (credentials + Harbor server + pipeline job)
+        run: |
+          CRUMB=$(curl -s -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
+          curl -sf -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" \
+            --data-urlencode script@src/test/pipeline/e2e-configure.groovy \
+            http://localhost:8080/scriptText
+
+      - name: Run the sample pipeline and assert
+        run: |
+          CRUMB=$(curl -s -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
+          curl -sf -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" -X POST \
+            http://localhost:8080/job/e2e/build
+          result=""
+          for _ in $(seq 1 240); do
+            sleep 10
+            json=$(curl -s -b /tmp/cookies \
+              "http://localhost:8080/job/e2e/lastBuild/api/json?tree=building,result" || true)
+            building=$(jq -r '.building // empty' <<<"${json}" 2>/dev/null) || true
+            if [ "${building}" = "false" ]; then
+              result=$(jq -r '.result' <<<"${json}")
+              break
+            fi
+          done
+          if [ -z "${result}" ]; then
+            echo "pipeline did not finish in time (stuck paused? webhook never delivered?)"
+            exit 1
+          fi
+          echo "pipeline result: ${result}"
+          console=$(curl -s -b /tmp/cookies http://localhost:8080/job/e2e/lastBuild/consoleText)
+          echo "${console}"
+          # the scan must have completed and its severity reached the pipeline
+          grep -q "scan completed. Severity is" <<<"${console}" || {
+            echo "webhook-driven scan result never reached the pipeline"
+            exit 1
+          }
+          # the sample image (nginx:1.14) always carries >= Medium vulnerabilities,
+          # and the fixture sets severity: Medium + abortPipeline: true
+          [ "${result}" = "FAILURE" ] || { echo "expected FAILURE, got ${result}"; exit 1; }
+          grep -q "Pipeline aborted due to severity failure" <<<"${console}" || {
+            echo "expected the pipeline to abort on severity failure"
+            exit 1
+          }
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          docker ps -a || true
+          docker logs jenkins-e2e --tail 200 || true
+          ls -la harbor/log 2>/dev/null || true
+          tail -n 100 harbor/log/core.log 2>/dev/null || true
+          tail -n 100 harbor/log/registry.log 2>/dev/null || true

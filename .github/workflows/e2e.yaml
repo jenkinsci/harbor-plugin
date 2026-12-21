@@ -84,9 +84,12 @@ jobs:
           sudo update-ca-certificates
           sudo systemctl restart docker
           sudo sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done'
+          # The webhook target is the Jenkins container on the private E2E Docker
+          # network; Harbor 2.13.x blocks private webhook targets unless allowed.
           sed -e "s|^hostname:.*|hostname: ${HARBOR_HOST}|" \
               -e "s|^\([[:space:]]*\)certificate:.*|\1certificate: ${PWD}/harbor.crt|" \
               -e "s|^\([[:space:]]*\)private_key:.*|\1private_key: ${PWD}/harbor.key|" \
+              -e "s|^\([[:space:]]*\)allow_private_network_access:.*|\1allow_private_network_access: true|" \
               harbor.yml.tmpl > harbor.yml
           # prepare runs in a root-owned container and writes harbor/common/config
           # files that docker compose reads on the host; run the installer as root

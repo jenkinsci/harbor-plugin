@@ -1,0 +1,193 @@
+# Local development and E2E environment.
+#
+# GNU Make 3.81 (the macOS default) expands $ and {{...}} inconsistently, so
+# shell logic that needs Go templates or many $ escapes lives in
+# src/test/pipeline/local-e2e.sh. This file only schedules targets.
+# Run `make help` for the full list.
+
+SHELL := /bin/sh
+
+HARBOR_VERSION ?= v2.15.5
+HARBOR_HOST := harbor.example.com
+HARBOR_HOME ?= $(HOME)/harbor
+# Harbor's nginx publishes 443/80 on the host, so the browser/UI can use
+# localhost; harbor.example.com stays as the registry hostname baked into the
+# pushed image references and TLS certificate.
+HARBOR_LOCAL_URL ?= https://localhost
+HARBOR_URL := https://$(HARBOR_HOST):8443/api/v2.0
+HARBOR_PROJECT ?= beijing
+HARBOR_ADMIN_PASSWORD ?= Harbor12345
+E2E_WEBHOOK_SECRET ?= e2e-webhook-secret
+
+E2E_NETWORK ?= harbor-e2e
+JENKINS_NAME := jenkins-e2e
+JENKINS_IMAGE := harbor-e2e-jenkins
+JENKINS_URL ?= http://localhost:8080
+# Disposable: wiped on every jenkins-start. Must live under a host path shared
+# with the Docker VM (this repo's target/), not $TMPDIR (/var/folders on macOS
+# is not mounted into colima, so Docker would silently create it inside the VM).
+JENKINS_HOME_DIR ?= $(CURDIR)/target/e2e-jenkins-home
+
+FIXTURES := src/test/pipeline
+LOCAL_E2E := src/test/pipeline/local-e2e.sh
+HARBOR_TGZ := $(HARBOR_HOME)/harbor-offline-installer-$(HARBOR_VERSION).tgz
+HARBOR_RELEASE_URL := https://github.com/goharbor/harbor/releases/download/$(HARBOR_VERSION)/harbor-offline-installer-$(HARBOR_VERSION).tgz
+
+export HARBOR_HOST HARBOR_URL HARBOR_PROJECT HARBOR_ADMIN_PASSWORD
+export E2E_WEBHOOK_SECRET E2E_NETWORK JENKINS_NAME JENKINS_URL
+
+.PHONY: help
+help: ## List available targets
+	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | \
+	  awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
+
+# ---------- plugin ----------
+
+.PHONY: build
+build: ## Build the plugin HPI (skips tests)
+	mvn -B -ntp package -DskipTests
+
+.PHONY: test
+test: ## Run unit + JenkinsRule tests
+	mvn -B -ntp test
+
+.PHONY: verify
+verify: ## Full verification (tests, Spotless, SpotBugs)
+	mvn -B -ntp clean verify
+
+# ---------- local Harbor ----------
+
+.PHONY: harbor-install
+harbor-install: ## Download and install the pinned offline Harbor with Trivy
+	@mkdir -p "$(HARBOR_HOME)"
+	@if [ ! -f "$(HARBOR_TGZ)" ]; then \
+	  echo "Downloading $(HARBOR_RELEASE_URL)"; \
+	  curl -fsSL -o "$(HARBOR_TGZ).part" "$(HARBOR_RELEASE_URL)" && \
+	    mv "$(HARBOR_TGZ).part" "$(HARBOR_TGZ)"; \
+	fi
+	tar xzf "$(HARBOR_TGZ)" -C "$(HARBOR_HOME)"
+	@test -f "$(HARBOR_HOME)/harbor.yml.tmpl" || { echo "extraction failed"; exit 1; }
+	@cd "$(HARBOR_HOME)" && openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+	  -keyout harbor.key -out harbor.crt -subj "/CN=$(HARBOR_HOST)" \
+	  -addext "subjectAltName=DNS:$(HARBOR_HOST)"
+	@sed -e "s|^hostname:.*|hostname: $(HARBOR_HOST)|" \
+	  -e 's|^\([[:space:]]*\)certificate:.*|\1certificate: $(HARBOR_HOME)/harbor.crt|' \
+	  -e 's|^\([[:space:]]*\)private_key:.*|\1private_key: $(HARBOR_HOME)/harbor.key|' \
+	  -e 's|^\([[:space:]]*\)allow_private_network_access:.*|\1allow_private_network_access: true|' \
+	  "$(HARBOR_HOME)/harbor.yml.tmpl" > "$(HARBOR_HOME)/harbor.yml"
+	cd "$(HARBOR_HOME)" && ./install.sh --with-trivy
+	@echo "Harbor installed: $(HARBOR_URL)"
+
+.PHONY: harbor-start
+harbor-start: ## Start the local Harbor stack
+	cd "$(HARBOR_HOME)" && docker compose up -d
+
+.PHONY: harbor-stop
+harbor-stop: ## Stop the local Harbor stack (keeps volumes)
+	cd "$(HARBOR_HOME)" && docker compose stop
+
+.PHONY: harbor-destroy
+harbor-destroy: ## Stop Harbor and remove its volumes (projects and credentials)
+	cd "$(HARBOR_HOME)" && docker compose down -v --remove-orphans
+
+.PHONY: harbor-logs
+harbor-logs: ## Tail Harbor core and jobservice logs
+	@docker logs -f --tail 100 harbor-core
+
+# ---------- e2e Jenkins ----------
+
+.PHONY: jenkins-build
+jenkins-build: build ## Rebuild the e2e Jenkins image from the freshly built HPI
+	@mkdir -p target/e2e && cp target/harbor.hpi target/e2e/
+	docker build -t $(JENKINS_IMAGE) -f $(FIXTURES)/jenkins.Dockerfile target/e2e
+
+.PHONY: jenkins-start
+jenkins-start: ## Create and start the e2e Jenkins container (fresh, empty JENKINS_HOME)
+	@docker rm -f $(JENKINS_NAME) >/dev/null 2>&1 || true
+	@rm -rf "$(JENKINS_HOME_DIR)"
+	@mkdir -p "$(JENKINS_HOME_DIR)"
+	docker run -d --name $(JENKINS_NAME) -u root -p 8080:8080 \
+	  --network $(E2E_NETWORK) \
+	  --network-alias jenkins-e2e \
+	  --add-host "$(HARBOR_HOST):host-gateway" \
+	  -e E2E_FIXTURE_PATH=/var/jenkins_home/e2e-fixture/Jenkinsfile.groovy \
+	  -e E2E_SUCCESS_FIXTURE_PATH=/var/jenkins_home/e2e-fixture/Jenkinsfile.success.groovy \
+	  -e E2E_WEBHOOK_SECRET=$(E2E_WEBHOOK_SECRET) \
+	  -v /var/run/docker.sock:/var/run/docker.sock \
+	  -v "$(JENKINS_HOME_DIR)":/var/jenkins_home \
+	  -v "$(CURDIR)/$(FIXTURES)":/var/jenkins_home/e2e-fixture:ro \
+	  $(JENKINS_IMAGE)
+	@echo "Waiting for Jenkins at $(JENKINS_URL) ..."
+	@for i in 1 2 3 4 5 6 7 8 9 10 11 12; do \
+	  curl -sf $(JENKINS_URL)/login >/dev/null 2>&1 && break; \
+	  sleep 5; \
+	done
+	@curl -sf $(JENKINS_URL)/login >/dev/null || { \
+	  echo "Jenkins did not start"; docker logs $(JENKINS_NAME); exit 1; }
+	@echo "JENKINS_HOME: $(JENKINS_HOME_DIR)"
+
+.PHONY: jenkins-stop
+jenkins-stop: ## Remove the e2e Jenkins container (JENKINS_HOME is kept)
+	@docker rm -f $(JENKINS_NAME) >/dev/null 2>&1 || true
+
+.PHONY: jenkins-logs
+jenkins-logs: ## Tail e2e Jenkins logs
+	@docker logs -f --tail 200 $(JENKINS_NAME)
+
+.PHONY: jenkins-reset
+jenkins-reset: ## Wipe the e2e JENKINS_HOME and recreate the container
+	@$(MAKE) jenkins-stop
+	@rm -rf "$(JENKINS_HOME_DIR)"
+	@$(MAKE) jenkins-start
+
+# ---------- wiring and sample pipelines ----------
+
+.PHONY: network
+network: ## Create the user-defined bridge network used for DNS aliases
+	@$(LOCAL_E2E) network
+
+.PHONY: wire
+wire: ## Attach Harbor nginx to the e2e network and Jenkins to the Harbor network
+	@$(MAKE) network
+	@$(LOCAL_E2E) wire
+
+.PHONY: e2e-configure
+e2e-configure: ## Configure credentials, Harbor server, and pipeline jobs
+	@$(LOCAL_E2E) configure
+
+.PHONY: e2e-setup
+e2e-setup: jenkins-start wire ## Full local setup: Jenkins, network, Harbor project and webhook
+	@echo "Configuring Harbor project, webhook, and Jenkins jobs ..."
+	@$(LOCAL_E2E) setup >/dev/null
+	@$(LOCAL_E2E) configure >/dev/null
+	@JENKINS_PASS=$$(docker exec $(JENKINS_NAME) cat /var/jenkins_home/secrets/initialAdminPassword); \
+	  printf '\n'; \
+	  printf 'Harbor\n'; \
+	  printf '  URL      : %s\n' "$(HARBOR_LOCAL_URL)"; \
+	  printf '  Username : admin\n'; \
+	  printf '  Password : %s\n' "$(HARBOR_ADMIN_PASSWORD)"; \
+	  printf '  Project  : %s (auto_scan on, webhook -> Jenkins)\n' "$(HARBOR_PROJECT)"; \
+	  printf '\nJenkins\n'; \
+	  printf '  URL      : %s\n' "$(JENKINS_URL)"; \
+	  printf '  Username : admin\n'; \
+	  printf '  Password : %s\n' "$$JENKINS_PASS"; \
+	  printf '  Home     : %s\n' "$(JENKINS_HOME_DIR)"
+
+.PHONY: e2e-run
+e2e-run: ## Trigger the failure-path and success-path sample pipelines
+	@$(LOCAL_E2E) trigger
+
+.PHONY: e2e-status
+e2e-status: ## Show the last build result of both sample jobs
+	@$(LOCAL_E2E) status
+
+.PHONY: e2e-reset
+e2e-reset: ## Destroy Harbor volumes and the e2e JENKINS_HOME
+	@-$(MAKE) harbor-destroy
+	@-$(MAKE) jenkins-reset
+	@echo "Run 'make e2e-setup' after restarting Harbor"
+
+.PHONY: clean-env
+clean-env: ## Remove e2e containers and the e2e network (keeps all data)
+	@-$(MAKE) jenkins-stop
+	@-docker network rm $(E2E_NETWORK) >/dev/null 2>&1 || true

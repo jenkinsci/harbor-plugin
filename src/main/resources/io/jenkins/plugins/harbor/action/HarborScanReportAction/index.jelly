@@ -1,6 +1,8 @@
 <?jelly escape-by-default='true'?>
-<j:jelly xmlns:j="jelly:core">
-    <j:set var="report" value="${it.report}"/>
+<j:jelly xmlns:j="jelly:core" xmlns:l="/lib/layout">
+    <l:layout title="${%Harbor Scan Report}">
+        <l:main-panel>
+            <j:set var="report" value="${it.report}"/>
     <div class="jenkins-pane">
         <h2>Harbor Scan Report</h2>
         <j:if test="${report != null}">
@@ -130,5 +132,7 @@
                 <a href="sarif">SARIF 2.1.0</a>.
             </p>
         </j:if>
-    </div>
+            </div>
+        </l:main-panel>
+    </l:layout>
 </j:jelly>

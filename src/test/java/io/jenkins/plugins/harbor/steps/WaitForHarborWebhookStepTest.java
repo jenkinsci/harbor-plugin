@@ -427,6 +427,12 @@ public class WaitForHarborWebhookStepTest {
         assertTrue("status=" + pageStatus + " contentType=" + pageContentType + " body=" + page, pageStatus == 200);
         assertTrue(page.contains("Harbor Scan Report"));
         assertTrue(page.contains("CVE-2024-0001"));
+        // the report page must be wrapped in the standard Jenkins layout, not
+        // served as a bare HTML fragment
+        assertTrue(
+                "missing layout wrapper, body=" + page.substring(0, Math.min(500, page.length())),
+                page.contains("id=\"jenkins\""));
+        assertTrue(page.contains("</html>"));
     }
 
     @Test

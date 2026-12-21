@@ -70,3 +70,4 @@ configureJob('e2e', fixturePath)
 configureJob('e2e-success', successFixturePath)
 approval.preapproveAll()
 approval.save()
+println 'E2E_CONFIGURE_OK'

@@ -185,9 +185,16 @@ jobs:
           docker exec jenkins-e2e sh -c 'for job in e2e e2e-success; do mkdir -p /var/jenkins_home/workspace/${job}/src/test/pipeline && cp -a /var/jenkins_home/e2e-fixture/. /var/jenkins_home/workspace/${job}/src/test/pipeline/; done'
           PASS=$(docker exec jenkins-e2e cat /var/jenkins_home/secrets/initialAdminPassword)
           CRUMB=$(curl -s -u "admin:${PASS}" -c /tmp/cookies http://localhost:8080/crumbIssuer/api/json | jq -r .crumb)
-          curl -sf -u "admin:${PASS}" -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" \
+          configure_output=$(curl -fsS -u "admin:${PASS}" -b /tmp/cookies -H "Jenkins-Crumb: ${CRUMB}" \
             --data-urlencode script@src/test/pipeline/e2e-configure.groovy \
-            http://localhost:8080/scriptText
+            http://localhost:8080/scriptText)
+          echo "${configure_output}"
+          # scriptText can return HTTP 200 together with a Groovy exception;
+          # require the script's completion marker so configuration failures stop here.
+          if ! grep -q 'E2E_CONFIGURE_OK' <<<"${configure_output}"; then
+            echo "Jenkins configuration script failed"
+            exit 1
+          fi
 
       - name: Run the sample pipelines and assert reports
         run: |

@@ -26,18 +26,29 @@ public class ImageResolver {
     private static final Pattern BUILD_IMAGE_NAME_PATTERN = Pattern.compile("#\\d+ naming to (\\S+) .*done");
     private static final Pattern BUILD_IMAGE_DIGEST_PATTERN =
             Pattern.compile("(\\d+): digest: (sha256:[a-f0-9]+) size: (\\d+)");
+    private static final Pattern BUILDX_IMAGE_DIGEST_PATTERN =
+            Pattern.compile("(?:#\\d+:?\\s+)?writing image (sha256:[a-f0-9]+).*done");
 
     public ExecutableImage resolve(String fullImageName, Run<?, ?> run, Launcher launcher, EnvVars env)
             throws IOException, InterruptedException {
         String imageName = fullImageName == null ? null : fullImageName.trim();
         String digest = null;
         if (imageName == null || imageName.isEmpty()) {
-            ExecutableImage parsed = parseConsoleLines(run.getLog(MAX_LOG_LINES));
-            if (parsed == null) {
+            ConsoleImageInfo consoleImage = parseConsoleImageInfo(run.getLog(MAX_LOG_LINES));
+            if (consoleImage == null || consoleImage.imageName == null) {
                 throw new ImageInfoExtractionException(
                         "Failed to extract image name or digest from the build console output. " + "Image not found.");
             }
-            return parsed;
+            imageName = consoleImage.imageName;
+            digest = consoleImage.imageDigest;
+            if (digest == null || digest.isEmpty()) {
+                digest = getDigestByFullImageName(launcher, env, imageName);
+            }
+            if (digest == null || digest.isEmpty()) {
+                throw new ImageInfoExtractionException(String.format(
+                        "Failed to extract image name(%s) or digest(%s). Image not found.", imageName, digest));
+            }
+            return ExecutableImage.parse(imageName, digest);
         }
 
         if (imageName.contains("@")) {
@@ -57,6 +68,14 @@ public class ImageResolver {
      * Parse the last BuildKit image name/digest pair from console lines. Intended for pure unit tests.
      */
     public static ExecutableImage parseConsoleLines(List<String> lines) {
+        ConsoleImageInfo consoleImage = parseConsoleImageInfo(lines);
+        if (consoleImage == null || consoleImage.imageName == null || consoleImage.imageDigest == null) {
+            return null;
+        }
+        return ExecutableImage.parse(consoleImage.imageName, consoleImage.imageDigest);
+    }
+
+    static ConsoleImageInfo parseConsoleImageInfo(List<String> lines) {
         if (lines == null) {
             return null;
         }
@@ -68,17 +87,31 @@ public class ImageResolver {
             }
             Matcher nameMatcher = BUILD_IMAGE_NAME_PATTERN.matcher(line);
             Matcher digestMatcher = BUILD_IMAGE_DIGEST_PATTERN.matcher(line);
+            Matcher buildxDigestMatcher = BUILDX_IMAGE_DIGEST_PATTERN.matcher(line);
             if (nameMatcher.find()) {
                 foundImageName = nameMatcher.group(1);
             }
             if (digestMatcher.find()) {
                 foundImageDigest = digestMatcher.group(2);
             }
+            if (buildxDigestMatcher.find()) {
+                foundImageDigest = buildxDigestMatcher.group(1);
+            }
         }
-        if (foundImageName == null || foundImageDigest == null) {
+        if (foundImageName == null && foundImageDigest == null) {
             return null;
         }
-        return ExecutableImage.parse(foundImageName, foundImageDigest);
+        return new ConsoleImageInfo(foundImageName, foundImageDigest);
+    }
+
+    static final class ConsoleImageInfo {
+        final String imageName;
+        final String imageDigest;
+
+        ConsoleImageInfo(String imageName, String imageDigest) {
+            this.imageName = imageName;
+            this.imageDigest = imageDigest;
+        }
     }
 
     public String getDigestByFullImageName(Launcher launcher, EnvVars env, String fullImageName) {

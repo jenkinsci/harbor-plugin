@@ -26,6 +26,28 @@ class ImageResolverTest {
     }
 
     @Test
+    void parsesBuildxImageAndDigest() {
+        ExecutableImage image = ImageResolver.parseConsoleLines(Arrays.asList(
+                "#16 exporting to image",
+                "#16 writing image sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc done",
+                "#16 naming to registry.example.com/myproject/my/nested/image:1.2.3 done",
+                "#16 DONE 0.0s"));
+        assertEquals("registry.example.com", image.getRegistry());
+        assertEquals("myproject", image.getProject());
+        assertEquals("my/nested/image", image.getRepository());
+        assertEquals("1.2.3", image.getTag());
+        assertEquals("sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", image.getImageDigest());
+    }
+
+    @Test
+    void exposesPartialConsoleImageInfoForDockerInspectFallback() {
+        ImageResolver.ConsoleImageInfo info = ImageResolver.parseConsoleImageInfo(
+                Arrays.asList("#16 naming to registry.example.com/myproject/my/nested/image:1.2.3 done"));
+        assertEquals("registry.example.com/myproject/my/nested/image:1.2.3", info.imageName);
+        assertNull(info.imageDigest);
+    }
+
+    @Test
     void returnsNullWhenConsoleOutputIsIncomplete() {
         assertNull(ImageResolver.parseConsoleLines(null));
         assertNull(ImageResolver.parseConsoleLines(

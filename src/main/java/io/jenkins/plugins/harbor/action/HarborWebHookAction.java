@@ -1,7 +1,6 @@
 package io.jenkins.plugins.harbor.action;
 
-import com.fasterxml.jackson.core.JacksonException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import hudson.Extension;
@@ -9,6 +8,7 @@ import hudson.model.RootAction;
 import hudson.model.UnprotectedRootAction;
 import hudson.security.csrf.CrumbExclusion;
 import io.jenkins.plugins.harbor.action.model.WebhookEventPayload;
+import io.jenkins.plugins.harbor.util.JsonParser;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -58,17 +58,18 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
         String payload = IOUtils.toString(req.getReader());
 
         try {
-            ObjectMapper objectMapper = new ObjectMapper();
-            WebhookEventPayload webhookEventPayload = objectMapper.readValue(payload, WebhookEventPayload.class);
+            WebhookEventPayload webhookEventPayload = JsonParser.toJava(payload, WebhookEventPayload.class);
             HarborWebhookEvent harborWebhookEvent = new HarborWebhookEvent(webhookEventPayload);
             for (Consumer<HarborWebhookEvent> listener : listeners) {
                 listener.accept(harborWebhookEvent);
             }
-        } catch (JacksonException e) {
+        } catch (JsonProcessingException e) {
             logger.log(Level.FINE, String.format("Invalid JSON Payload(%s)%n", payload), e);
             rsp.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid JSON Payload");
         } finally {
-            logger.info("Received POST from: " + req.getRemoteHost() + ", Payload: " + payload);
+            if (logger.isLoggable(Level.FINE)) {
+                logger.log(Level.FINE, "Received POST from: " + req.getRemoteHost() + ", Payload: " + payload);
+            }
         }
 
         rsp.setStatus(HttpServletResponse.SC_OK);

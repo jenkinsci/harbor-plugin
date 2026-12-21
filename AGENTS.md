@@ -16,13 +16,17 @@
 - `src/main/java/io/jenkins/plugins/harbor/configuration/`
   - Global Jenkins configuration and named Harbor server records.
 - `src/main/java/io/jenkins/plugins/harbor/client/`
-  - OkHttp-based Harbor REST client, authentication, TLS, and HTTP exception handling.
+  - OkHttp-based Harbor REST client, authentication, TLS, HTTP exception handling, and response models under `client/models/`.
 - `src/main/java/io/jenkins/plugins/harbor/action/`
-  - Webhook endpoint, cached webhook events, build badge action, and webhook payload models.
+  - Webhook endpoint, cached webhook events, build badge action, and webhook payload models under `action/model/`.
+- `src/main/java/io/jenkins/plugins/harbor/util/`
+  - Shared constants and JSON parsing helpers.
 - `src/main/resources/io/jenkins/plugins/harbor/<package>/`
   - Jelly configuration forms and inline help. Resource filenames and package paths must match their corresponding classes.
 - `src/test/pipeline/`
   - Docker-based example pipeline fixture (`Jenkinsfile.groovy` and `Dockerfile`) for local end-to-end validation.
+- `CLAUDE.md`
+  - Thin pointer to this file; keep all agent guidance in `AGENTS.md` only.
 
 ## Build and verification
 
@@ -52,6 +56,12 @@ mvn hpi:run
 mvn test -Dtest=ClassNameTest
 mvn test -Dtest=ClassNameTest#methodName
 ```
+
+## Commit and pull request conventions
+
+- Follow the Jenkins plugin convention: include the issue ID in the commit message and make it speak for itself.
+- Pull request titles are used for release notes — title them accurately (e.g. `fix(webhook): ...`).
+- Never auto-commit or auto-push; the maintainer reviews and commits manually.
 
 ## Jenkins coding conventions
 

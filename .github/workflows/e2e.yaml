@@ -66,8 +66,19 @@ jobs:
 
       - name: Install Harbor
         run: |
-          curl -sSL -o harbor.tgz \
-            "https://github.com/goharbor/harbor/releases/download/${HARBOR_VERSION}/harbor-offline-installer-v${HARBOR_VERSION#v}.tgz"
+          # v2.16+ publishes architecture-specific offline installers
+          # (harbor-offline-installer-vX.Y.Z-amd64.tgz); resolve the correct
+          # amd64 asset for every supported version.
+          archive_url=$(curl -fsSL \
+            "https://api.github.com/repos/goharbor/harbor/releases/tags/${HARBOR_VERSION}" \
+            | jq -r '[.assets[].browser_download_url
+                | select(test("/harbor-offline-installer-.*\\.tgz$"))
+                | select((test("arm64")) | not)][0] // empty')
+          if [ -z "${archive_url}" ]; then
+            echo "No amd64 offline installer asset found for ${HARBOR_VERSION}"
+            exit 1
+          fi
+          curl -fsSL -o harbor.tgz "${archive_url}"
           tar xzf harbor.tgz
           cd harbor
           # self-signed certificate for the registry hostname; modern TLS clients

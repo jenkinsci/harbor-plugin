@@ -39,10 +39,10 @@ Harbor 1.x is **not supported**. The plugin uses the Harbor `/api/v2.0` REST API
 
 | Harbor version | Harbor API | Scan report MIME type | Scanner | Plugin version | Status | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `v2.15.5` | `/api/v2.0` | `application/vnd.security.vulnerability.report; version=1.1` | Trivy | master / next release | Tested | Manual E2E failure path previously verified; webhook-secret, success-path, and report assertions wired into the E2E matrix. |
-| `v2.16.0` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Expected | Included in the manual E2E matrix; not yet verified on CI. |
-| `v2.14.6` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Expected | Included in the manual E2E matrix; not yet verified on CI. |
-| `v2.13.6` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Expected | Included in the manual E2E matrix; not yet verified on CI. |
+| `v2.16.0` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |
+| `v2.15.5` | `/api/v2.0` | `application/vnd.security.vulnerability.report; version=1.1` | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |
+| `v2.14.6` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |
+| `v2.13.6` | `/api/v2.0` | v1.1 (legacy v1.0 fallback) | Trivy | master / next release | Tested | Verified by the manual E2E workflow: webhook secret auth, failure/success paths, and JSON/SARIF report assertions. |
 | `v2.0` – `v2.12.x` | `/api/v2.0` | v1.0 (legacy) / v1.1 | Trivy or compatible | master / next release | Expected | Legacy v1.0 artifact, vulnerability, and webhook payloads are covered by contract fixtures; not E2E tested. |
 | `v1.x` | v1 API | N/A | N/A | any | Unsupported | Harbor 1.x does not provide the v2.0 API used by this plugin. |
 

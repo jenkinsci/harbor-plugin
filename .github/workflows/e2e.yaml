@@ -97,6 +97,12 @@ jobs:
           sudo update-ca-certificates
           sudo systemctl restart docker
           sudo sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done'
+          DOCKER_GATEWAY=$(docker network inspect bridge \
+            -f '{{(index .IPAM.Config 0).Gateway}}')
+          if [ -z "${DOCKER_GATEWAY}" ]; then
+            echo "Could not determine Docker bridge gateway"
+            exit 1
+          fi
           # The webhook target is the Jenkins container on the private E2E Docker
           # network; Harbor 2.13.x blocks private webhook targets unless allowed.
           sed -e "s|^hostname:.*|hostname: ${HARBOR_HOST}|" \
@@ -109,15 +115,16 @@ jobs:
           # generated files are readable. Do not use install.sh: it binds nginx
           # to 0.0.0.0:80/443, which fails on hosted runners where the egress
           # `outbound-proxy` holds 127.0.0.2:443 (a wildcard bind conflicts with
-          # any specific-address bind). Bind to loopback instead: the host Docker
-          # daemon reaches Harbor via 127.0.0.1 from /etc/hosts, and containers use
-          # the E2E network alias.
+          # any specific-address bind). Bind loopback for the host Docker daemon
+          # (via /etc/hosts), and the default bridge gateway for Jenkins, whose
+          # --add-host points harbor.example.com at the host gateway.
           sudo ./prepare --with-trivy
           sudo sed -i -E \
             -e 's|^([[:space:]]*)- 80:8080$|\1- 127.0.0.1:80:8080|' \
-            -e 's|^([[:space:]]*)- 443:8443$|\1- 127.0.0.1:443:8443|' \
+            -e "s|^([[:space:]]*)- 443:8443$|\\1- 127.0.0.1:443:8443\\n\\1- ${DOCKER_GATEWAY}:443:8443|" \
             docker-compose.yml
           sudo grep -q '127.0.0.1:443:8443' docker-compose.yml
+          sudo grep -q "${DOCKER_GATEWAY}:443:8443" docker-compose.yml
           # Defensive hygiene for reused/self-hosted runners; hosted runners are
           # fresh VMs, so this is normally a no-op.
           sudo docker compose down -v --remove-orphans 2>/dev/null || true
@@ -172,12 +179,14 @@ jobs:
       - name: Start Jenkins
         run: |
           mkdir -p "${HOME}/e2e-jenkins-home"
+          HARBOR_HOST_GATEWAY=$(docker network inspect bridge \
+            -f '{{(index .IPAM.Config 0).Gateway}}')
           # Mount the local fixture directory into the container so the pipeline and
           # its Dockerfile under test are always this repository's, not a remote branch's.
           docker run -d --name jenkins-e2e -u root -p 8080:8080 \
             --network ${E2E_NETWORK} \
             --network-alias jenkins-e2e \
-            --add-host "${HARBOR_HOST}:host-gateway" \
+            --add-host "${HARBOR_HOST}:${HARBOR_HOST_GATEWAY}" \
             -e E2E_FIXTURE_PATH=/var/jenkins_home/e2e-fixture/Jenkinsfile.groovy \
             -e E2E_SUCCESS_FIXTURE_PATH=/var/jenkins_home/e2e-fixture/Jenkinsfile.success.groovy \
             -e E2E_WEBHOOK_SECRET=${E2E_WEBHOOK_SECRET} \

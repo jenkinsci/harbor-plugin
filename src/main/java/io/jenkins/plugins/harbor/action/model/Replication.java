@@ -1,16 +1,12 @@
 package io.jenkins.plugins.harbor.action.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 /**
  * Replication describes replication infos
  *
  * @see <a href="https://github.com/goharbor/harbor/blob/main/src/controller/event/model/event.go">Replication</a>
  */
-@SuppressFBWarnings(
-        value = {"EI_EXPOSE_REP", "EI_EXPOSE_REP2"},
-        justification = "I prefer to suppress these FindBugs warnings")
 public class Replication {
     private String harborHostname;
     private String jobStatus;
@@ -178,12 +174,10 @@ public class Replication {
             this.operator = operator;
         }
 
-        @SuppressFBWarnings("EI_EXPOSE_REP")
         public EventData getEventData() {
             return eventData;
         }
 
-        @SuppressFBWarnings("EI_EXPOSE_REP2")
         @JsonProperty("event_data")
         public void setEventData(EventData eventData) {
             this.eventData = eventData;

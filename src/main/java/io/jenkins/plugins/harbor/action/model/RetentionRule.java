@@ -1,7 +1,6 @@
 package io.jenkins.plugins.harbor.action.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.util.HashMap;
 
 /**
@@ -10,9 +9,6 @@ import java.util.HashMap;
  * @see <a href="https://github.com/goharbor/harbor/blob/main/src/controller/event/model/event.go">RetentionRule</a>
  * @see <a href="https://github.com/goharbor/harbor/blob/main/src/pkg/retention/policy/rule/models.go">Parameters</a>
  */
-@SuppressFBWarnings(
-        value = {"EI_EXPOSE_REP", "EI_EXPOSE_REP2"},
-        justification = "I prefer to suppress these FindBugs warnings")
 public class RetentionRule {
     private String template;
 

@@ -2,7 +2,6 @@ package io.jenkins.plugins.harbor.client.models;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.util.Date;
 import java.util.HashMap;
 
@@ -12,9 +11,6 @@ import java.util.HashMap;
  * @see <a href="https://github.com/goharbor/harbor/blob/main/src/pkg/artifact/model.go">Artifact</a>
  * @see <a href="https://github.com/goharbor/harbor/blob/main/src/controller/artifact/model.go">Artifact</a>
  */
-@SuppressFBWarnings(
-        value = {"EI_EXPOSE_REP", "EI_EXPOSE_REP2"},
-        justification = "I prefer to suppress these FindBugs warnings")
 public class Artifact {
     private long id;
     private String type;

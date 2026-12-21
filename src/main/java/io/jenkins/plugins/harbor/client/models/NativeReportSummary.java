@@ -2,7 +2,6 @@ package io.jenkins.plugins.harbor.client.models;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.jenkins.plugins.harbor.action.model.VulnerabilityScanStatus;
 import java.util.ArrayList;
 import java.util.Date;
@@ -13,9 +12,6 @@ import java.util.Date;
  *
  * @see <a href="https://github.com/goharbor/harbor/blob/main/src/pkg/scan/vuln/summary.go">NativeReportSummary</a>
  */
-@SuppressFBWarnings(
-        value = {"EI_EXPOSE_REP", "EI_EXPOSE_REP2"},
-        justification = "I prefer to suppress these FindBugs warnings")
 public class NativeReportSummary {
     private String reportId;
 

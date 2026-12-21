@@ -228,7 +228,8 @@ jobs:
               json=$(curl -s --max-time 30 -u "admin:${PASS}" -b /tmp/cookies \
                 "http://localhost:8080/job/${job}/lastBuild/api/json?tree=building,result" || true)
               local building
-              building=$(jq -r '.building // empty' <<<"${json}" 2>/dev/null) || true
+              # do not use `// empty`: jq treats boolean false as absent
+              building=$(jq -r '.building' <<<"${json}" 2>/dev/null) || true
               if [ "${building}" = "false" ]; then
                 result=$(jq -r '.result' <<<"${json}")
                 break

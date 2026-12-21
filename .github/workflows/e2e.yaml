@@ -70,6 +70,8 @@ jobs:
           # (harbor-offline-installer-vX.Y.Z-amd64.tgz); resolve the correct
           # amd64 asset for every supported version.
           archive_url=$(curl -fsSL \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/goharbor/harbor/releases/tags/${HARBOR_VERSION}" \
             | jq -r '[.assets[].browser_download_url
                 | select(test("/harbor-offline-installer-.*\\.tgz$"))

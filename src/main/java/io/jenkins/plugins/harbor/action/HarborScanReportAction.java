@@ -2,6 +2,8 @@ package io.jenkins.plugins.harbor.action;
 
 import hudson.model.Action;
 import hudson.model.Api;
+import hudson.model.Item;
+import hudson.model.Run;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.domain.ScanReport;
 import io.jenkins.plugins.harbor.domain.VulnerabilityFinding;
@@ -16,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import javax.servlet.http.HttpServletResponse;
+import jenkins.model.Jenkins;
 import org.kohsuke.stapler.StaplerRequest;
 import org.kohsuke.stapler.StaplerResponse;
 import org.kohsuke.stapler.export.Exported;
@@ -227,11 +230,25 @@ public class HarborScanReportAction implements Action, Serializable {
         return SarifReportWriter.toSarif(report);
     }
 
+    @SuppressWarnings("lgtm[jenkins/csrf]")
     public void doJson(StaplerRequest req, StaplerResponse rsp) throws IOException {
+        Run<?, ?> run = req.findAncestorObject(Run.class);
+        if (run != null) {
+            run.checkPermission(Item.READ);
+        } else {
+            Jenkins.get().checkPermission(Jenkins.READ);
+        }
         writeResponse(rsp, "application/json;charset=UTF-8", "harbor-scan-report.json", getJsonReport());
     }
 
+    @SuppressWarnings("lgtm[jenkins/csrf]")
     public void doSarif(StaplerRequest req, StaplerResponse rsp) throws IOException {
+        Run<?, ?> run = req.findAncestorObject(Run.class);
+        if (run != null) {
+            run.checkPermission(Item.READ);
+        } else {
+            Jenkins.get().checkPermission(Jenkins.READ);
+        }
         writeResponse(rsp, "application/sarif+json;charset=UTF-8", "harbor-scan-report.sarif", getSarifReport());
     }
 

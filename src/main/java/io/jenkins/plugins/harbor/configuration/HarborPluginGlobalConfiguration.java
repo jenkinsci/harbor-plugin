@@ -98,7 +98,7 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
         }
     }
 
-    @SuppressWarnings("unused")
+    @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
     public ListBoxModel doFillSeverityItems(@QueryParameter String severity) {
         ListBoxModel items = new ListBoxModel();
         if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {

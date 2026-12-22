@@ -78,6 +78,16 @@ public class WaitForHarborWebhookStepTest {
     }
 
     private String pipelineScript(String severity, boolean abortPipeline, String timeout, String fullImageName) {
+        return pipelineScript(severity, abortPipeline, timeout, fullImageName, null, null);
+    }
+
+    private String pipelineScript(
+            String severity,
+            boolean abortPipeline,
+            String timeout,
+            String fullImageName,
+            String pollInterval,
+            String imageDigest) {
         StringBuilder args = new StringBuilder(
                 "server: 'test-harbor', credentialsId: 'harbor-creds', " + "abortPipeline: " + abortPipeline);
         if (severity != null) {
@@ -88,6 +98,12 @@ public class WaitForHarborWebhookStepTest {
         }
         if (fullImageName != null) {
             args.append(", fullImageName: '").append(fullImageName).append("'");
+        }
+        if (pollInterval != null) {
+            args.append(", pollInterval: '").append(pollInterval).append("'");
+        }
+        if (imageDigest != null) {
+            args.append(", imageDigest: '").append(imageDigest).append("'");
         }
         return "node {\n"
                 + "  echo '#12 naming to registry.example.com/library/ubuntu:22.04 using cache done'\n"
@@ -482,6 +498,91 @@ public class WaitForHarborWebhookStepTest {
         HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
         assertNotNull(action);
         assertEquals("Critical", action.getSeverity());
+    }
+
+    @Test
+    public void pollingFallbackCompletesWhenWebhookIsLost() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "High")));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "10s", null, "200ms", null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("scan completed. Severity is High", run);
+        assertTrue(server.getRequestCount() >= 2);
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals(ReportDecision.FAILED.name(), report.getDecision());
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void pollingCanBeDisabled() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "1s", null, "0", null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Timed out waiting for Harbor scan result", run);
+        assertEquals(1, server.getRequestCount());
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void transientHarborFailureIsRetried() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Low")));
+
+        WorkflowRun run = runPipeline("High", true);
+        jenkins.assertBuildStatusSuccess(run);
+        jenkins.assertLogContains("Transient Harbor API failure", run);
+        jenkins.assertLogContains("scan completed. Severity is Low", run);
+        assertEquals(2, server.getRequestCount());
+    }
+
+    @Test
+    public void nonRetryableClientErrorFailsFast() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(404).setBody("not found"));
+
+        WorkflowRun run = runPipeline("High", true);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("HTTP 404", run);
+        assertEquals(1, server.getRequestCount());
+        HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
+        assertNotNull(action);
+        assertEquals(ReportDecision.ERROR.name(), action.getDecision());
+    }
+
+    @Test
+    public void explicitImageDigestSkipsDockerInspect() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Low")));
+        String script = "node {\n"
+                + "  waitForHarborWebHook(server: 'test-harbor', credentialsId: 'harbor-creds', "
+                + "fullImageName: 'registry.example.com/library/ubuntu:22.04', imageDigest: '" + DIGEST
+                + "', severity: 'High', abortPipeline: true)\n"
+                + "}";
+        WorkflowJob job = createPipelineJob(script);
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatusSuccess(run);
+        String path = server.takeRequest().getPath();
+        assertTrue("path=" + path, path.contains(DIGEST.replace(":", "%3A")));
+    }
+
+    @Test
+    public void malformedExplicitDigestFailsWithClearMessage() throws Exception {
+        String script = "node {\n"
+                + "  waitForHarborWebHook(server: 'test-harbor', credentialsId: 'harbor-creds', "
+                + "fullImageName: 'registry.example.com/library/ubuntu:22.04', imageDigest: 'sha256:abc', "
+                + "severity: 'High', abortPipeline: true)\n"
+                + "}";
+        WorkflowJob job = createPipelineJob(script);
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Invalid image digest", run);
+        assertEquals(0, server.getRequestCount());
+        HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
+        assertNotNull(action);
+        assertEquals(ReportDecision.ERROR.name(), action.getDecision());
     }
 
     @Test

@@ -10,11 +10,17 @@
     <f:entry title="${%Full Image Name}" field="fullImageName">
         <f:textbox/>
     </f:entry>
+    <f:entry title="${%Image Digest}" field="imageDigest">
+        <f:textbox/>
+    </f:entry>
     <f:entry title="${%Choose Severity}" field="severity">
         <f:select/>
     </f:entry>
     <f:entry title="${%Timeout}" field="timeout">
         <f:textbox default="1h"/>
+    </f:entry>
+    <f:entry title="${%Poll Interval}" field="pollInterval">
+        <f:textbox default="30s"/>
     </f:entry>
     <f:advanced>
         <f:entry title="${%Abort Pipeline}" field="abortPipeline">

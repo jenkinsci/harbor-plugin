@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.domain.ExecutableImage;
+import io.jenkins.plugins.harbor.steps.ImageInfoExtractionException;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
@@ -70,6 +71,38 @@ class ImageResolverTest {
         String output = "[registry.example.com:8443/team/app@sha256:abc mirror.example.com/team/app@sha256:def]";
         assertEquals(
                 "sha256:def", ImageResolver.parseDockerInspectRepoDigests(output, "mirror.example.com/team/app:1.0"));
+    }
+
+    @Test
+    void explicitDigestBypassesDockerInspectAndOverridesEmbeddedDigest() throws Exception {
+        String digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+        ImageResolver resolver = new ImageResolver();
+        ExecutableImage image = resolver.resolve("registry.example.com:8443/team/app:1.0", digest, null, null, null);
+        assertEquals("registry.example.com:8443", image.getRegistry());
+        assertEquals("team", image.getProject());
+        assertEquals("app", image.getRepository());
+        assertEquals("1.0", image.getTag());
+        assertEquals(digest, image.getImageDigest());
+
+        ExecutableImage overridden = resolver.resolve(
+                "registry.example.com:8443/team/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                digest,
+                null,
+                null,
+                null);
+        assertEquals("registry.example.com:8443/team/app", overridden.getImageName());
+        assertEquals(digest, overridden.getImageDigest());
+    }
+
+    @Test
+    void rejectsMalformedExplicitDigest() {
+        ImageResolver resolver = new ImageResolver();
+        assertThrows(
+                ImageInfoExtractionException.class,
+                () -> resolver.resolve("registry.example.com/team/app:1.0", "sha256:abc", null, null, null));
+        assertThrows(
+                ImageInfoExtractionException.class,
+                () -> resolver.resolve("registry.example.com/team/app:1.0", "md5:abc", null, null, null));
     }
 
     @Test

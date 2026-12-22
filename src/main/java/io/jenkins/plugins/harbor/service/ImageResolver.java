@@ -28,11 +28,32 @@ public class ImageResolver {
             Pattern.compile("(\\d+): digest: (sha256:[a-f0-9]+) size: (\\d+)");
     private static final Pattern BUILDX_IMAGE_DIGEST_PATTERN =
             Pattern.compile("(?:#\\d+:?\\s+)?writing image (sha256:[a-f0-9]+).*done");
+    private static final Pattern SHA256_DIGEST_PATTERN = Pattern.compile("sha256:[0-9a-fA-F]{64}");
 
     public ExecutableImage resolve(String fullImageName, Run<?, ?> run, Launcher launcher, EnvVars env)
             throws IOException, InterruptedException {
+        return resolve(fullImageName, null, run, launcher, env);
+    }
+
+    /**
+     * Resolve the image using an optional explicit digest. An explicit digest skips
+     * {@code docker inspect}, and can be combined with a console-derived image name when
+     * {@code fullImageName} is omitted.
+     */
+    public ExecutableImage resolve(
+            String fullImageName, String imageDigest, Run<?, ?> run, Launcher launcher, EnvVars env)
+            throws IOException, InterruptedException {
+        String explicitDigest = imageDigest == null ? null : imageDigest.trim();
+        if (explicitDigest != null && explicitDigest.isEmpty()) {
+            explicitDigest = null;
+        }
+        if (explicitDigest != null
+                && !SHA256_DIGEST_PATTERN.matcher(explicitDigest).matches()) {
+            throw new ImageInfoExtractionException(
+                    "Invalid image digest: expected sha256 followed by 64 hex characters.");
+        }
         String imageName = fullImageName == null ? null : fullImageName.trim();
-        String digest = null;
+        String digest = explicitDigest;
         if (imageName == null || imageName.isEmpty()) {
             ConsoleImageInfo consoleImage = parseConsoleImageInfo(run.getLog(MAX_LOG_LINES));
             if (consoleImage == null || consoleImage.imageName == null) {
@@ -40,13 +61,23 @@ public class ImageResolver {
                         "Failed to extract image name or digest from the build console output. " + "Image not found.");
             }
             imageName = consoleImage.imageName;
-            digest = consoleImage.imageDigest;
-            if (digest == null || digest.isEmpty()) {
-                digest = getDigestByFullImageName(launcher, env, imageName);
+            if (digest == null) {
+                digest = consoleImage.imageDigest;
+                if (digest == null || digest.isEmpty()) {
+                    digest = getDigestByFullImageName(launcher, env, imageName);
+                }
             }
             if (digest == null || digest.isEmpty()) {
                 throw new ImageInfoExtractionException(String.format(
                         "Failed to extract image name(%s) or digest(%s). Image not found.", imageName, digest));
+            }
+            return ExecutableImage.parse(imageName, digest);
+        }
+
+        if (digest != null) {
+            int embedded = imageName.indexOf('@');
+            if (embedded > 0) {
+                imageName = imageName.substring(0, embedded);
             }
             return ExecutableImage.parse(imageName, digest);
         }

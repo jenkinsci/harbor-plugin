@@ -40,9 +40,11 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
     private String server;
     private String credentialsId;
     private String fullImageName;
+    private String imageDigest;
     private Severity severity;
     private boolean abortPipeline = true;
     private String timeout = DurationParser.DEFAULT_TIMEOUT;
+    private String pollInterval = DurationParser.DEFAULT_POLL_INTERVAL;
 
     @DataBoundConstructor
     public WaitForHarborWebhookStep(
@@ -94,6 +96,19 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         this.fullImageName = fullImageName;
     }
 
+    /**
+     * Optional explicit image digest ({@code sha256:<64 hex>}). When set, image resolution skips
+     * {@code docker inspect} and uses this digest.
+     */
+    public String getImageDigest() {
+        return imageDigest;
+    }
+
+    @DataBoundSetter
+    public void setImageDigest(String imageDigest) {
+        this.imageDigest = imageDigest;
+    }
+
     public boolean isAbortPipeline() {
         return abortPipeline;
     }
@@ -111,6 +126,18 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
     @DataBoundSetter
     public void setTimeout(String timeout) {
         this.timeout = timeout;
+    }
+
+    /**
+     * Poll interval while waiting for scan completion. Empty or {@code 0} disables polling.
+     */
+    public String getPollInterval() {
+        return pollInterval == null ? DurationParser.DEFAULT_POLL_INTERVAL : pollInterval;
+    }
+
+    @DataBoundSetter
+    public void setPollInterval(String pollInterval) {
+        this.pollInterval = pollInterval;
     }
 
     @Override
@@ -189,6 +216,33 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
             } catch (IllegalArgumentException e) {
                 return FormValidation.error(e.getMessage());
             }
+        }
+
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
+        public FormValidation doCheckPollInterval(@QueryParameter String value) {
+            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return FormValidation.ok();
+            }
+            try {
+                DurationParser.parsePollIntervalMillis(value);
+                return FormValidation.ok();
+            } catch (IllegalArgumentException e) {
+                return FormValidation.error(e.getMessage());
+            }
+        }
+
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
+        public FormValidation doCheckImageDigest(@QueryParameter String value) {
+            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return FormValidation.ok();
+            }
+            if (value == null || value.trim().isEmpty()) {
+                return FormValidation.ok();
+            }
+            if (!value.trim().matches("sha256:[0-9a-fA-F]{64}")) {
+                return FormValidation.error("Image digest must be sha256 followed by 64 hex characters.");
+            }
+            return FormValidation.ok();
         }
     }
 }

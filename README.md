@@ -12,16 +12,19 @@ report on the build.
 
 ## Features
 
-- Wait for Harbor scan results either through a Harbor project webhook or a cached scan result.
+- Wait for Harbor scan results through a Harbor project webhook, a cached scan result, or a
+  configurable polling fallback while paused.
 - Authenticate Harbor webhook deliveries with a Jenkins Secret text credential.
+- Retry transient Harbor API failures (HTTP 429/5xx, IO/timeouts) with bounded backoff.
 - Configurable acceptable severity threshold at the global, Harbor server, and Pipeline step
   levels, with a clear precedence order.
 - Bounded wait timeout so a missing scan or misconfigured webhook cannot hang a build forever.
 - Support for Harbor v1.1 and legacy v1.0 vulnerability report MIME types.
 - Persisted build report (`HarborScanReportAction`) with a build page, Jenkins remote API,
   stable JSON export, and SARIF 2.1.0 export.
-- Automatic image name/digest extraction from Docker BuildKit console output, or explicit
-  `fullImageName` resolution through `docker inspect`.
+- Automatic image name/digest extraction from Docker BuildKit console output, explicit
+  `fullImageName` resolution through `docker inspect`, or an explicit `imageDigest` that skips
+  `docker inspect`.
 
 ## Requirements
 
@@ -156,13 +159,16 @@ node {
 | `server` | yes | — | Name of a Harbor server configured in global settings. |
 | `credentialsId` | yes | — | Jenkins Username with password credential used for Harbor API requests. |
 | `fullImageName` | no | auto-detect | Full image reference pushed to Harbor, for example `harbor.example.com/team/repo:tag`. Supports registry ports, nested repository paths, and digest references. When omitted, the plugin extracts the image name and digest from recent Docker BuildKit push output in the build console. |
+| `imageDigest` | no | — | Optional explicit digest in the form `sha256:<64 hex characters>`. When set, the plugin skips `docker inspect` and queries Harbor with this digest. |
 | `severity` | no | server/global | Acceptable severity threshold: `Critical`, `High`, `Medium`, `Low`, or `Negligible`. When omitted, the Harbor server default and then the global default are used. |
 | `timeout` | no | `1h` | Maximum time to wait for the scan/webhook. Accepts values such as `30s`, `5m`, `1h`, `1h30m`, `1d`; a bare number is interpreted as minutes. |
+| `pollInterval` | no | `30s` | How often to re-query Harbor for scan status while paused waiting for a scan or webhook. Accepts the same duration formats as `timeout`. Set to an empty value or `0` to disable polling. |
 | `abortPipeline` | no | `true` | When `true`, the build fails with an `AbortException` if the highest severity is at or above the threshold. When `false`, the build continues and the report records `PASSED_WITH_FINDINGS`. |
 
 If the build console does not contain usable Docker push output and `fullImageName` is omitted,
 supply `fullImageName` explicitly (the step will run `docker inspect` against it to resolve the
-digest). The build fails with a clear message if the image reference or digest cannot be resolved.
+digest) or provide `imageDigest`. The build fails with a clear message if the image reference or
+digest cannot be resolved.
 
 A build that waits for a scan logs the step progress and final decision, for example:
 
@@ -175,8 +181,12 @@ Pipeline aborted due to severity failure: Critical
 
 ## Webhook setup
 
-The step first checks the Harbor API for an existing scan result. If the scan is still pending it
-pauses the pipeline and waits for Harbor to deliver a `SCANNING_COMPLETED` webhook to Jenkins.
+The step first checks the Harbor API for an existing scan result. Transient Harbor API failures
+(HTTP 429/5xx and IO/timeouts) are retried with bounded backoff before failing the build. If the
+scan is still pending the pipeline pauses and waits for Harbor to deliver a
+`SCANNING_COMPLETED` webhook to Jenkins. While paused, the step also re-queries Harbor every
+`pollInterval` (default `30s`) so a lost or misconfigured webhook does not hang the build until
+`timeout`; set `pollInterval` to `0` or an empty value to disable polling.
 
 1. In Harbor, open the project → **Webhooks** → **New Webhook**.
 2. Choose the **HTTP** endpoint type.
@@ -251,7 +261,7 @@ Reports never contain credentials, authorization headers, or raw Harbor API resp
 
 | Symptom | Likely cause / fix |
 | --- | --- |
-| Build stays paused and fails with `Timed out waiting for Harbor scan result` | Scanning is disabled for the project, the webhook policy is missing or points to the wrong URL, or the webhook request was rejected. Check the Harbor project webhook delivery log and the Jenkins system log; increase `timeout` if scans are slow. |
+| Build stays paused and fails with `Timed out waiting for Harbor scan result` | Scanning is disabled for the project, the webhook policy is missing or points to the wrong URL, the webhook request was rejected, or polling is disabled (`pollInterval` is `0`/empty) and the webhook never arrived. Check the Harbor project webhook delivery log and the Jenkins system log; increase `timeout` if scans are slow. |
 | Harbor webhook deliveries receive `401` | A webhook secret is configured on a Harbor server record, but the request token is missing or does not match a configured Secret text credential. Verify the Harbor target **Auth Header** and the credential selected as **Webhook Secret**. |
 | Harbor webhook deliveries receive `400` | The payload is not a valid Harbor `SCANNING_COMPLETED` event or is missing the repository/resources/digest fields. Verify the Harbor webhook payload format is **Default**. |
 | Harbor webhook deliveries receive `413` | The payload exceeded the 1 MiB limit. |

@@ -34,6 +34,7 @@ import org.jenkinsci.plugins.plaincredentials.StringCredentials;
 public final class WebhookAuthenticator {
     private static final Logger logger = Logger.getLogger(WebhookAuthenticator.class.getName());
     private static final AtomicBoolean warnedUnconfigured = new AtomicBoolean(false);
+    private static final AtomicBoolean warnedStrictUnconfigured = new AtomicBoolean(false);
     private static final AtomicBoolean warnedMissingCredential = new AtomicBoolean(false);
 
     private WebhookAuthenticator() {}
@@ -42,7 +43,9 @@ public final class WebhookAuthenticator {
         List<String> secretIds = new ArrayList<>();
         List<String> secrets = new ArrayList<>();
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        boolean requireWebhookSecret = false;
         if (config != null) {
+            requireWebhookSecret = config.isRequireWebhookSecret();
             for (HarborServer server : config.getServers()) {
                 if (server != null
                         && server.getWebhookSecretId() != null
@@ -52,6 +55,14 @@ public final class WebhookAuthenticator {
             }
         }
         if (secretIds.isEmpty()) {
+            if (requireWebhookSecret) {
+                if (warnedStrictUnconfigured.compareAndSet(false, true)) {
+                    logger.warning("Rejected Harbor webhook request: webhook authentication is required "
+                            + "but no webhook secret is configured. Configure a Webhook Secret credential "
+                            + "on a Harbor server or disable 'Require webhook secret'.");
+                }
+                return false;
+            }
             if (warnedUnconfigured.compareAndSet(false, true)) {
                 logger.warning("No Harbor webhook secret is configured. Harbor webhook requests are accepted "
                         + "without authentication for backward compatibility; configure a "

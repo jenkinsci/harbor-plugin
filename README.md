@@ -92,6 +92,7 @@ On `Manage Jenkins` → `System` → `Harbor` you can set:
 | Field | Default | Description |
 | --- | --- | --- |
 | **Default acceptable severity** | `High` | Global threshold applied when neither the Pipeline step nor the Harbor server overrides it. |
+| **Require webhook secret** | `false` | When enabled, webhook deliveries are rejected with `401` unless a matching Webhook Secret is configured on a Harbor server and presented. Enable in production after configuring webhook secrets. |
 | **Harbor Servers** | empty | One or more named Harbor server records. |
 
 Each Harbor server record has the following fields:
@@ -208,17 +209,24 @@ constant-time hashing and are never logged.
 
 ### Webhook authentication behavior
 
-- If **no** Harbor server has a **Webhook Secret** configured, webhook requests are accepted
-  without authentication for backward compatibility and a one-time warning is logged.
+- If **no** Harbor server has a **Webhook Secret** configured and **Require webhook secret** is
+  disabled (the default for backward compatibility), webhook requests are accepted without
+  authentication and a one-time warning is logged.
+- If **Require webhook secret** is enabled, requests are rejected with HTTP `401` until at least
+  one Harbor server configures a Webhook Secret credential; the configuration form refuses to
+  save that combination.
 - As soon as **at least one** Harbor server configures a **Webhook Secret**, every webhook
   delivery must present a secret matching one of the configured credentials; otherwise the
   endpoint returns HTTP `401`.
 - If a configured secret credential cannot be resolved, requests are rejected until the credential
   is fixed.
+- Requests are rate limited per remote host (600 requests/minute by default); exceeding the limit
+  returns HTTP `429`.
 - Malformed or incomplete payloads return HTTP `400`; payloads larger than 1 MiB return HTTP
   `413`. Valid deliveries return HTTP `200`.
-- One webhook endpoint serves all jobs. Events are cached for up to two hours by image digest and
-  multiple resources in a single event are aggregated before the build decision is made.
+- One webhook endpoint serves all jobs. Events are cached for up to two hours by image digest,
+  bounded to 10,000 entries, and invalidated once a terminal scan report is recorded. Multiple
+  resources in a single event are aggregated before the build decision is made.
 
 Configure the same webhook secret on every Harbor server that notifies this Jenkins instance, or
 remove unused server records with secrets.
@@ -246,7 +254,8 @@ Reports never contain credentials, authorization headers, or raw Harbor API resp
 ## Security notes
 
 - **Webhook secret validation** is implemented and covered by unit and `JenkinsRule` pipeline
-  tests. Leaving the secret empty is supported only for backward compatibility and logs a warning.
+  tests. Enable **Require webhook secret** in production; leaving it disabled with no secret is
+  supported only for backward compatibility and logs a warning.
 - **`skipTlsVerify`** / **Disable Https Certificate Check** is an explicitly opt-in insecure
   compatibility option. Prefer importing the Harbor CA certificate into the Jenkins controller
   trust store instead.

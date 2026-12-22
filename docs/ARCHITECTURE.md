@@ -69,10 +69,14 @@ compatibility.
 ### `action` and `webhook`
 
 - `HarborWebHookAction` is an `UnprotectedRootAction` with a CSRF `CrumbExclusion` at
-  `/harbor-webhook/`. It verifies the request, reads a bounded payload, validates and parses the
-  event, caches events by resource digest, and dispatches to listeners through `WebhookRegistry`.
+  `/harbor-webhook/`. It applies a per-host rate limit, verifies the request, reads a bounded
+  payload, validates and parses the event, caches events by resource digest (bounded Caffeine
+  cache), and dispatches to listeners through `WebhookRegistry`. It tracks accepted/rejected/
+  dispatched counters for diagnostics.
 - `WebhookAuthenticator` resolves configured `StringCredentials` and compares presented tokens
-  using SHA-256 hashes and `MessageDigest.isEqual`.
+  using SHA-256 hashes and `MessageDigest.isEqual`; the global `requireWebhookSecret` setting
+  switches the endpoint from warning-only mode to fail-closed.
+- `WebhookRateLimiter` is a bounded fixed-window per-source limiter (`429` on excess).
 - `HarborBuildBadgeAction` links the build to the Harbor artifact page.
 - `HarborScanReportAction` persists a `ScanReport` on the build, exposes it via `@ExportedBean`
   and `api/json`, serves stable JSON/SARIF endpoints, and renders `index.jelly`.
@@ -139,10 +143,14 @@ controller restarts.
   The recommended configuration is `Bearer <secret>`.
 - The plugin accepts `Authorization` (with or without `Bearer `) or `X-Harbor-Webhook-Token`.
 - If no server configures a secret, deliveries are accepted with a one-time warning for backward
-  compatibility. Once any server configures a secret, every request must match a configured
-  secret credential.
-- Malformed requests return `400`, missing/invalid credentials `401`, oversized bodies `413`, and
-  valid deliveries `200`. Raw payloads and secrets are never logged at INFO or above.
+  compatibility unless the global **Require webhook secret** setting is enabled, in which case
+  they are rejected fail-closed. Once any server configures a secret, every request must match a
+  configured secret credential.
+- Malformed requests return `400`, missing/invalid credentials `401`, oversized bodies `413`,
+  rate-limited requests `429`, and valid deliveries `200`. Raw payloads and secrets are never
+  logged at INFO or above.
+- Cached events are bounded (10,000 entries, 2-hour TTL) and invalidated when a terminal scan
+  report is recorded so delivered events do not linger in memory.
 
 ## Severity policy
 

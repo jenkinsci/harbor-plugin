@@ -26,6 +26,7 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
 
     private List<HarborServer> servers;
     private Severity severity = Severity.High;
+    private boolean requireWebhookSecret = false;
 
     public HarborPluginGlobalConfiguration() {
         load();
@@ -71,12 +72,42 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
         this.severity = severity == null ? Severity.High : severity;
     }
 
+    /**
+     * When {@code true}, Harbor webhook deliveries are rejected unless a matching webhook secret is
+     * configured and presented. Defaults to {@code false} for backward compatibility with
+     * installations that have not configured a webhook secret yet.
+     */
+    public boolean isRequireWebhookSecret() {
+        return requireWebhookSecret;
+    }
+
+    public void setRequireWebhookSecret(boolean requireWebhookSecret) {
+        this.requireWebhookSecret = requireWebhookSecret;
+    }
+
     @Override
     public boolean configure(StaplerRequest req, JSONObject json) throws FormException {
         req.bindJSON(this, json);
         validateServers();
+        validateWebhookConfiguration();
         save();
         return true;
+    }
+
+    private void validateWebhookConfiguration() throws FormException {
+        if (!requireWebhookSecret) {
+            return;
+        }
+        for (HarborServer server : getServers()) {
+            if (server != null
+                    && server.getWebhookSecretId() != null
+                    && !server.getWebhookSecretId().trim().isEmpty()) {
+                return;
+            }
+        }
+        throw new FormException(
+                "Webhook authentication is required, but no Harbor server has a Webhook Secret configured.",
+                "requireWebhookSecret");
     }
 
     private void validateServers() throws FormException {

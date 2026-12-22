@@ -6,12 +6,13 @@ issues/PRs should be added when they are created.
 
 - **Baseline reviewed:** `master` (Jenkins baseline 2.479.x, Java 17, Harbor API v2.0)
 - **Status legend:** `[ ]` planned, `[~]` in progress, `[x]` done
-- **Implementation status:** all milestones M1–M10 implemented and committed on `master`
-  (M7–M10 landed via #50/#51/#52/#53 on 2026-12-22; `mvn clean verify` green with 132 tests,
-  1 skipped, Spotless and SpotBugs clean)
-- **Next phase:** M11 landed the Java 21-only LTS baseline upgrade (2.580.3); M7–M10 recorded in
-  [Next phase milestones](#next-phase-milestones-m7m10)
-  [Next phase milestones](#next-phase-milestones-m7m10))
+- **Implementation status:** all milestones M1–M12 implemented (M7–M10 landed via
+  #50/#51/#52/#53; M11 Java 21 baseline via #54/#55; scan-overview diagnostics via #59;
+  global/server waiting-policy settings via #60)
+- **Next phase:** M12 enterprise governance landed (permission `ExtendHarborConfiguration`,
+  bounded configuration change history, JCasC round-trip support); `mvn clean verify` green on
+  JDK 21 with 153 tests, Spotless and SpotBugs clean; M7–M11
+  recorded in [Next phase milestones](#next-phase-milestones-m7m10)
 
 ## Review of M1–M6 (2026-12-22)
 
@@ -452,6 +453,31 @@ Goal: track the Jenkins LTS baseline onto the current Java 21-only line as a coo
 
 Acceptance: `mvn clean verify` green on JDK 21 (and 25); a JDK 17 build fails with the actionable
 Enforcer message; docs consistently state Java 21+ requirements.
+
+### M12 — Enterprise governance (P1/P2)
+
+Tracking PR: #61
+
+Goal: make the plugin manageable in governed enterprise environments: who may change Harbor
+server configuration, what changed and when, and reproducible configuration via configuration-as-code.
+
+- [x] Restrict Harbor global configuration and server records to administrators: a dedicated
+      permission (`ExtendHarborConfiguration`) checked by the form-fill endpoints and the
+      global configure action; documented in README and AGENTS.
+- [x] Record security-relevant configuration changes for audit: webhook-secret requirement,
+      severity thresholds, abort policy, and server records. A bounded (100 entries, newest first)
+      change log on the global config, attributed to the acting user, rendered on the global
+      configuration page and logged at INFO.
+- [x] Verify and document JCasC (configuration-as-code) support: `@Symbol("harbor")` with a
+      round-trip test covering global severity, timeout, poll interval, require-webhook-secret,
+      and the Harbor server list; YAML snippet documented in README.
+- [ ] Optional: export webhook diagnostics counters (accepted/rejected-by-reason/dispatched) via
+      the plugin's metrics surface if a low-overhead path exists; otherwise keep the FINE logging.
+      (Deferred: no low-overhead metrics surface exists; diagnostics stay in the build log.)
+
+Acceptance: a non-administrator cannot modify Harbor server records or the global waiting policy;
+configuration changes are attributable; a documented JCasC YAML snippet manages all plugin
+settings; tests cover permission enforcement and JCasC round-trip.
 
 ### Next-phase open questions
 

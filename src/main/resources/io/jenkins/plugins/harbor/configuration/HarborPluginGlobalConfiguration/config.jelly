@@ -23,5 +23,25 @@
                 </div>
             </f:repeatableHeteroProperty>
         </f:entry>
+        <j:if test="${!instance.configurationChanges.isEmpty()}">
+            <f:section title="${%Configuration change history}">
+                <f:entry>
+                    <table class="sortable-pair" style="width:auto;">
+                        <tr>
+                            <th>${%Time}</th>
+                            <th>${%Changed by}</th>
+                            <th>${%Changes}</th>
+                        </tr>
+                        <j:forEach var="change" items="${instance.configurationChanges}">
+                            <tr>
+                                <td>${change.timestampString}</td>
+                                <td>${change.actor}</td>
+                                <td>${change.changes}</td>
+                            </tr>
+                        </j:forEach>
+                    </table>
+                </f:entry>
+            </f:section>
+        </j:if>
     </f:section>
 </j:jelly>

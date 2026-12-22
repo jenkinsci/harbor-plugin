@@ -2,9 +2,12 @@ package io.jenkins.plugins.harbor.configuration;
 
 import hudson.Extension;
 import hudson.Util;
+import hudson.security.AccessDeniedException3;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.client.models.Severity;
+import io.jenkins.plugins.harbor.domain.ConfigurationChange;
+import io.jenkins.plugins.harbor.security.HarborPermissions;
 import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -17,19 +20,23 @@ import java.util.logging.Logger;
 import jenkins.model.GlobalConfiguration;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
+import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.StaplerRequest;
 
 @Extension
+@Symbol("harbor")
 public class HarborPluginGlobalConfiguration extends GlobalConfiguration implements Serializable {
     private static final long serialVersionUID = 1L;
     private static final Logger logger = Logger.getLogger(HarborPluginGlobalConfiguration.class.getName());
+    private static final int MAX_CONFIGURATION_CHANGES = 100;
 
     private List<HarborServer> servers;
     private Severity severity = Severity.High;
     private boolean requireWebhookSecret = false;
     private String timeout = DurationParser.DEFAULT_TIMEOUT;
     private String pollInterval = DurationParser.DEFAULT_POLL_INTERVAL;
+    private List<ConfigurationChange> configurationChanges;
 
     public HarborPluginGlobalConfiguration() {
         load();
@@ -114,14 +121,130 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
         this.pollInterval = pollInterval;
     }
 
+    /**
+     * Bounded audit trail of recent global configuration changes, newest first. Persisted with the
+     * configuration so changes are attributable; capped to the most recent
+     * {@value #MAX_CONFIGURATION_CHANGES} entries.
+     *
+     * @return recent configuration changes, never {@code null}
+     */
+    public List<ConfigurationChange> getConfigurationChanges() {
+        if (configurationChanges == null) {
+            return Collections.emptyList();
+        }
+        return Collections.unmodifiableList(configurationChanges);
+    }
+
     @Override
     public boolean configure(StaplerRequest req, JSONObject json) throws FormException {
+        if (!HarborPermissions.canConfigure()) {
+            throw new AccessDeniedException3(Jenkins.get().getAuthentication2(), HarborPermissions.CONFIGURE);
+        }
+        ConfigurationSnapshot before = ConfigurationSnapshot.of(this);
         req.bindJSON(this, json);
         validateServers();
         validateWebhookConfiguration();
         validateDurations();
+        recordConfigurationChange(before);
         save();
         return true;
+    }
+
+    /**
+     * Appends an audit entry describing the security-relevant differences between {@code before} and
+     * the current configuration. Package-private for tests.
+     */
+    void recordConfigurationChange(ConfigurationSnapshot before) {
+        List<String> changes = before.diffFrom(this);
+        if (changes.isEmpty()) {
+            return;
+        }
+        String actor = currentActor();
+        String description = String.join("; ", changes);
+        logger.info("Harbor configuration changed by " + actor + ": " + description);
+        List<ConfigurationChange> recorded =
+                configurationChanges == null ? new ArrayList<>() : new ArrayList<>(configurationChanges);
+        recorded.add(0, new ConfigurationChange(System.currentTimeMillis(), actor, description));
+        while (recorded.size() > MAX_CONFIGURATION_CHANGES) {
+            recorded.remove(recorded.size() - 1);
+        }
+        configurationChanges = recorded;
+    }
+
+    private static String currentActor() {
+        hudson.model.User user = hudson.model.User.current();
+        String id = user == null ? null : user.getId();
+        return id == null || id.trim().isEmpty() ? "unknown" : id;
+    }
+
+    /** Immutable snapshot of the security-relevant global settings, used to build the audit trail. */
+    static final class ConfigurationSnapshot {
+        private final boolean requireWebhookSecret;
+        private final Severity severity;
+        private final String timeout;
+        private final String pollInterval;
+        private final Set<String> serverNames;
+
+        private ConfigurationSnapshot(
+                boolean requireWebhookSecret,
+                Severity severity,
+                String timeout,
+                String pollInterval,
+                Set<String> serverNames) {
+            this.requireWebhookSecret = requireWebhookSecret;
+            this.severity = severity;
+            this.timeout = timeout;
+            this.pollInterval = pollInterval;
+            this.serverNames = serverNames;
+        }
+
+        static ConfigurationSnapshot of(HarborPluginGlobalConfiguration config) {
+            Set<String> names = new HashSet<>();
+            for (HarborServer server : config.getServers()) {
+                if (server != null) {
+                    names.add(server.getName());
+                }
+            }
+            return new ConfigurationSnapshot(
+                    config.isRequireWebhookSecret(),
+                    config.getSeverity(),
+                    config.getTimeout(),
+                    config.getPollInterval(),
+                    names);
+        }
+
+        List<String> diffFrom(HarborPluginGlobalConfiguration current) {
+            List<String> changes = new ArrayList<>();
+            if (requireWebhookSecret != current.isRequireWebhookSecret()) {
+                changes.add(
+                        "requireWebhookSecret: " + requireWebhookSecret + " -> " + current.isRequireWebhookSecret());
+            }
+            if (severity != current.getSeverity()) {
+                changes.add("severity: " + severity + " -> " + current.getSeverity());
+            }
+            appendIfChanged(changes, "timeout", timeout, current.getTimeout());
+            appendIfChanged(changes, "pollInterval", pollInterval, current.getPollInterval());
+            if (!serverNames.equals(current.serverNameSet())) {
+                changes.add("servers: " + serverNames + " -> " + current.serverNameSet());
+            }
+            return changes;
+        }
+
+        private static void appendIfChanged(List<String> changes, String field, String before, String after) {
+            if (!Objects.equals(before, after)) {
+                changes.add(field + ": " + before + " -> " + after);
+            }
+        }
+    }
+
+    private Set<String> serverNameSet() {
+        Set<String> names = new HashSet<>();
+        for (HarborServer server : getServers()) {
+            if (server != null) {
+                names.add(server.getName());
+            }
+        }
+        return names;
     }
 
     private void validateDurations() throws FormException {
@@ -171,7 +294,7 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
     @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
     public ListBoxModel doFillSeverityItems(@QueryParameter String severity) {
         ListBoxModel items = new ListBoxModel();
-        if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+        if (!HarborPermissions.canConfigure()) {
             return items;
         }
         items.add(Severity.Critical.getSeverity(), Severity.Critical.getSeverity());

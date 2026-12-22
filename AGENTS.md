@@ -3,8 +3,8 @@
 ## Repository overview
 
 - Jenkins pipeline plugin for integrating Jenkins builds with Harbor vulnerability scanning.
-- Maven plugin (`hpi` packaging), Java 17/21, Jenkins baseline `2.541.3` (latest Java
-  17-compatible LTS line).
+- Maven plugin (`hpi` packaging), Java 21+, Jenkins baseline `2.580.3` (current LTS; Jenkins
+  2.555+ requires Java 21 to run and no longer supports Java 17).
 - Pipeline entry point: `waitForHarborWebHook`.
 - Primary behavior: resolve a container image and digest, wait for a Harbor scan result or webhook event (bounded by a timeout), apply the configured severity threshold, attach a structured scan report, then fail or continue the build.
 
@@ -43,8 +43,8 @@
 
 Prerequisites:
 
-- JDK 17 or 21.
-- Maven 3.x (Maven Enforcer fails fast if the configured JDK is below 17).
+- JDK 21 or 25.
+- Maven 3.x (Maven Enforcer fails fast if the configured JDK is below 21).
 - Network access to `repo.jenkins-ci.org` for the Jenkins plugin parent POM and dependencies.
 
 Common commands:
@@ -58,7 +58,7 @@ mvn hpi:run
 ```
 
 - Use `mvn clean verify` before opening a pull request or finalizing a dependency/API change.
-- Verify platform changes on both JDK 17 and JDK 21 (`JAVA_HOME=... mvn clean verify`).
+- Verify platform changes on both JDK 21 and JDK 25 (`JAVA_HOME=... mvn clean verify`).
 - Run the smallest relevant test or build for iterative work; use `mvn clean verify` for final verification.
 - `mvn hpi:run` starts Jenkins locally at `http://localhost:8080/jenkins/`.
 - The automated test pyramid lives under `src/test/java` and runs without Docker or a real Harbor:

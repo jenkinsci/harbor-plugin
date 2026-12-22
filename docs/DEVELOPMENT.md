@@ -2,7 +2,9 @@
 
 ## Prerequisites
 
-- JDK 17 or 21 (the Maven Enforcer rule fails fast below JDK 17).
+- JDK 21 or 25 (the Maven Enforcer rule fails fast below JDK 21; per the [Jenkins Java support
+  policy](https://www.jenkins.io/doc/book/platform-information/support-policy-java/), Java 17 ended
+  with the final LTS 2.541.3).
 - Maven 3.x (the Maven wrapper is not bundled; use a system Maven).
 - Network access to `repo.jenkins-ci.org` for the Jenkins plugin parent POM, BOM, and dependencies.
 - Docker (optional, only for the E2E workflow or a local Harbor).
@@ -27,7 +29,7 @@ mvn spotless:check
 
 ## IDE setup
 
-Import the project as a Maven project in IntelliJ IDEA or Eclipse. Use JDK 17 and enable
+Import the project as a Maven project in IntelliJ IDEA or Eclipse. Use JDK 21 and enable
 annotation processing if prompted. The Jenkins plugin parent POM configures the local Jenkins
 dependency repository (`~/.m2/repository`) so `JenkinsRule` can locate the Jenkins war.
 

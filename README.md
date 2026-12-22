@@ -3,7 +3,7 @@
 [![Jenkins Plugin](https://img.shields.io/jenkins/plugin/v/harbor?label=plugin%20version)](https://plugins.jenkins.io/harbor/)
 [![Jenkins Plugin Installs](https://img.shields.io/jenkins/plugin/i/harbor?color=blue)](https://plugins.jenkins.io/harbor/)
 [![Build Status](https://ci.jenkins.io/job/Plugins/job/harbor-plugin/job/master/badge/icon)](https://ci.jenkins.io/job/Plugins/job/harbor-plugin/job/master/)
-[![Jenkins](https://img.shields.io/badge/Jenkins-2.541.3%2B-blue)](https://www.jenkins.io/)
+[![Jenkins](https://img.shields.io/badge/Jenkins-2.580.3%2B-blue)](https://www.jenkins.io/)
 [![License](https://img.shields.io/github/license/jenkinsci/harbor-plugin)](LICENSE.md)
 
 The Harbor Plugin integrates Jenkins Pipelines with [Harbor](https://goharbor.io/) image
@@ -29,8 +29,8 @@ report on the build.
 
 ## Requirements
 
-- Jenkins **2.541.3 or later** (latest Java 17-compatible LTS line; newer Jenkins lines that require Java 21 are expected to work but require building with JDK 21).
-- Java 17 or 21 to build the plugin.
+- Jenkins **2.580.3 or later** (per the [Jenkins Java support policy](https://www.jenkins.io/doc/book/platform-information/support-policy-java/), Java 21 is supported until September 2027 and Java 17 ended with the final LTS 2.541.3). Controllers still on Java 17 should follow the [Java 21 upgrade guide](https://www.jenkins.io/doc/book/platform-information/upgrade-java-to-21/) first.
+- Java 21 or 25 to build the plugin.
 - A Harbor **2.x** server reachable from the Jenkins controller, with Harbor's vulnerability
   scanner (for example Trivy) enabled for the project.
 - Jenkins Credentials Plugin and Plain Credentials Plugin (installed automatically as plugin

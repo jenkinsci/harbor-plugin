@@ -25,6 +25,7 @@ import io.jenkins.plugins.harbor.domain.ScanOutcome;
 import io.jenkins.plugins.harbor.domain.ScanReport;
 import io.jenkins.plugins.harbor.domain.ScanStatus;
 import io.jenkins.plugins.harbor.domain.ThresholdSource;
+import io.jenkins.plugins.harbor.domain.WaitingPolicy;
 import io.jenkins.plugins.harbor.service.HarborApiRetry;
 import io.jenkins.plugins.harbor.service.HarborScanService;
 import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
@@ -36,6 +37,7 @@ import io.jenkins.plugins.harbor.service.ScanReportFactory;
 import io.jenkins.plugins.harbor.service.ScanReportRecorder;
 import io.jenkins.plugins.harbor.service.SeverityPolicy;
 import io.jenkins.plugins.harbor.service.TimeoutScheduler;
+import io.jenkins.plugins.harbor.service.WaitingPolicyResolver;
 import io.jenkins.plugins.harbor.service.WebhookEventValidator;
 import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.IOException;
@@ -66,6 +68,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     private String serverBaseUrl;
     private Severity effectiveThreshold;
     private ThresholdSource thresholdSource;
+    private WaitingPolicy waitingPolicy;
     private long scanStartedAt;
     private long deadlineEpochMillis;
     private long pollIntervalMillis;
@@ -134,8 +137,8 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             writeLog(
                     "Waiting for Harbor scan result for '%s' (timeout %s, poll interval %s)%n",
                     image.getImageName(),
-                    waitForHarborWebhookStep.getTimeout(),
-                    pollIntervalMillis > 0 ? waitForHarborWebhookStep.getPollInterval() : "disabled");
+                    waitingPolicy.getTimeout(),
+                    pollIntervalMillis > 0 ? waitingPolicy.getPollInterval() : "disabled");
             requireContext(FlowNode.class).addAction(new PauseAction("Harbor Scanner analysis"));
             paused = true;
             waiting = true;
@@ -167,14 +170,30 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                 config == null ? null : config.getSeverity());
         effectiveThreshold = resolved.getThreshold();
         thresholdSource = resolved.getSource();
+        waitingPolicy = WaitingPolicyResolver.resolve(
+                waitForHarborWebhookStep.getTimeout(),
+                server.getTimeout(),
+                config == null ? null : config.getTimeout(),
+                waitForHarborWebhookStep.getPollInterval(),
+                server.getPollInterval(),
+                config == null ? null : config.getPollInterval(),
+                waitForHarborWebhookStep.getAbortPipeline(),
+                server.getAbortPipeline());
         scanStartedAt = System.currentTimeMillis();
-        deadlineEpochMillis =
-                scanStartedAt + DurationParser.parseMillisOrDefault(waitForHarborWebhookStep.getTimeout());
-        pollIntervalMillis = DurationParser.parsePollIntervalMillis(waitForHarborWebhookStep.getPollInterval());
+        deadlineEpochMillis = scanStartedAt + parseTimeoutMillis();
+        pollIntervalMillis = DurationParser.parsePollIntervalMillis(waitingPolicy.getPollInterval());
 
         writeLog(
                 "Using acceptable severity threshold '%s' (%s)%n",
                 effectiveThreshold.getSeverity(), thresholdSource.getDisplayName());
+        writeLog(
+                "Using timeout '%s' (%s), poll interval %s (%s), abort pipeline %s (%s)%n",
+                waitingPolicy.getTimeout(),
+                waitingPolicy.getTimeoutSource().getDisplayName(),
+                pollIntervalMillis > 0 ? waitingPolicy.getPollInterval() : "disabled",
+                waitingPolicy.getPollIntervalSource().getDisplayName(),
+                waitingPolicy.isAbortPipeline(),
+                waitingPolicy.getAbortPipelineSource().getDisplayName());
         String artifactUrl = HarborUrlBuilder.artifactUrl(serverBaseUrl, image);
         if (!artifactUrl.isEmpty()) {
             run.addOrReplaceAction(new HarborBuildBadgeAction(artifactUrl));
@@ -335,8 +354,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         Severity severity = outcome.getSeverity() == null ? Severity.Unknown : outcome.getSeverity();
         writeLog("Harbor artifact '%s' scan completed. Severity is %s%n", image.getImageName(), severity.getSeverity());
         boolean risk = SeverityPolicy.isRisk(severity, effectiveThreshold);
-        ReportDecision decision =
-                SeverityPolicy.decide(severity, effectiveThreshold, waitForHarborWebhookStep.isAbortPipeline());
+        ReportDecision decision = SeverityPolicy.decide(severity, effectiveThreshold, waitingPolicy.isAbortPipeline());
         HarborScanService.FindingResult findings = fetchFindings();
         ScanReport report = buildReport(outcome, findings, decision, risk, null);
         if (decision == ReportDecision.FAILED) {
@@ -370,6 +388,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             ReportDecision decision,
             boolean risk,
             String message) {
+        boolean abort = waitingPolicy == null ? true : waitingPolicy.isAbortPipeline();
         return ScanReportFactory.create(
                 serverName,
                 serverBaseUrl,
@@ -380,7 +399,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                 System.currentTimeMillis(),
                 effectiveThreshold,
                 thresholdSource,
-                waitForHarborWebhookStep.isAbortPipeline(),
+                abort,
                 risk,
                 decision,
                 HarborUrlBuilder.artifactUrl(serverBaseUrl, image),
@@ -505,11 +524,15 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             return;
         }
         if (deadlineEpochMillis <= 0) {
-            deadlineEpochMillis = System.currentTimeMillis()
-                    + DurationParser.parseMillisOrDefault(waitForHarborWebhookStep.getTimeout());
+            deadlineEpochMillis = System.currentTimeMillis() + parseTimeoutMillis();
         }
         long delay = Math.max(0L, deadlineEpochMillis - System.currentTimeMillis());
         timeoutFuture = TimeoutScheduler.schedule(this::onTimeout, delay);
+    }
+
+    private long parseTimeoutMillis() {
+        String timeout = waitingPolicy == null ? null : waitingPolicy.getTimeout();
+        return DurationParser.parseMillisOrDefault(timeout);
     }
 
     private void cancelTimeout() {
@@ -576,7 +599,8 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         }
         String message = String.format(
                 "Timed out waiting for Harbor scan result for image '%s' after %s",
-                image == null ? "<unknown>" : image.getImageName(), waitForHarborWebhookStep.getTimeout());
+                image == null ? "<unknown>" : image.getImageName(),
+                waitingPolicy == null ? "the configured timeout" : waitingPolicy.getTimeout());
         complete(
                 null,
                 new AbortException(message),

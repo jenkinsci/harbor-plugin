@@ -2,6 +2,14 @@
 <j:jelly xmlns:j="jelly:core"
          xmlns:f="/lib/form">
     <f:section title="${%Harbor}">
+        <f:section title="${%Default waiting behavior}">
+            <f:entry title="${%Default timeout}" field="timeout">
+                <f:textbox default="1h"/>
+            </f:entry>
+            <f:entry title="${%Default poll interval}" field="pollInterval">
+                <f:textbox default="30s"/>
+            </f:entry>
+        </f:section>
         <f:entry title="${%Default acceptable severity}" field="severity">
             <f:select/>
         </f:entry>

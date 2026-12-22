@@ -89,8 +89,21 @@ public class WaitForHarborWebhookStepTest {
             String fullImageName,
             String pollInterval,
             String imageDigest) {
-        StringBuilder args = new StringBuilder(
-                "server: 'test-harbor', credentialsId: 'harbor-creds', " + "abortPipeline: " + abortPipeline);
+        return pipelineScript(severity, abortPipeline, timeout, fullImageName, pollInterval, imageDigest, true);
+    }
+
+    private String pipelineScript(
+            String severity,
+            boolean abortPipeline,
+            String timeout,
+            String fullImageName,
+            String pollInterval,
+            String imageDigest,
+            boolean includeAbortPipeline) {
+        StringBuilder args = new StringBuilder("server: 'test-harbor', credentialsId: 'harbor-creds', ");
+        if (includeAbortPipeline) {
+            args.append("abortPipeline: ").append(abortPipeline);
+        }
         if (severity != null) {
             args.append(", severity: '").append(severity).append("'");
         }
@@ -175,6 +188,18 @@ public class WaitForHarborWebhookStepTest {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         config.setServers(Collections.singletonList(harborServer));
         config.save();
+    }
+
+    private HarborServer serverWithWaitingSettings(String timeout, String pollInterval, Boolean abortPipeline) {
+        String baseUrl = server.url("/api/v2.0").toString();
+        if (baseUrl.endsWith("/")) {
+            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        }
+        HarborServer harborServer = new HarborServer("test-harbor", baseUrl, null, false, false);
+        harborServer.setTimeout(timeout);
+        harborServer.setPollInterval(pollInterval);
+        harborServer.setAbortPipeline(abortPipeline);
+        return harborServer;
     }
 
     private String artifactResponse(String scanStatus, String severity) {
@@ -441,6 +466,102 @@ public class WaitForHarborWebhookStepTest {
         jenkins.assertLogContains("Automatic image scanning is DISABLED", run);
         jenkins.assertLogContains("/api/v2.0/projects/library/repositories/ubuntu/artifacts/", run);
         jenkins.assertLogContains("re-pushing the same digest and tag does not", run);
+    }
+
+    @Test
+    public void globalTimeoutAndPollIntervalDefaultsApplyWhenStepOmitsThem() throws Exception {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setTimeout("1s");
+        config.setPollInterval("200ms");
+        config.save();
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Low")));
+
+        // The script passes no timeout/pollInterval, so the global defaults must take effect.
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, null, null, null, null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatusSuccess(run);
+        jenkins.assertLogContains("scan completed. Severity is Low", run);
+        // Polling kicked in (two artifact lookups) and the 1s global timeout did not fire first.
+        assertTrue(server.getRequestCount() >= 2);
+    }
+
+    @Test
+    public void stepTimeoutOverridesGlobalDefault() throws Exception {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setTimeout("1h");
+        config.save();
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+
+        // Step timeout of 1s must win over the 1h global default.
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "1s", null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Timed out waiting for Harbor scan result", run);
+    }
+
+    @Test
+    public void serverSettingsOverrideGlobalDefaults() throws Exception {
+        // Server-level timeout/pollInterval win over the global defaults; the step script omits
+        // both. (abortPipeline only governs threshold failures, not the timeout path.)
+        HarborServer harborServer = serverWithWaitingSettings("1s", "200ms", false);
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setServers(Collections.singletonList(harborServer));
+        config.setTimeout("1h");
+        config.setPollInterval("30s");
+        config.save();
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "High")));
+
+        WorkflowJob job = createPipelineJob(pipelineScript(null, true, null, null, null, null, false));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        // The server timeout of 1s fires instead of the 1h global default.
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Timed out waiting for Harbor scan result", run);
+        jenkins.assertLogContains("Using timeout '1s' (server default)", run);
+        jenkins.assertLogContains("poll interval 200ms (server default)", run);
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals(ReportDecision.TIMED_OUT.name(), report.getDecision());
+    }
+
+    @Test
+    public void serverAbortPipelineFalseContinuesOnThresholdFailure() throws Exception {
+        // Server-level abortPipeline=false continues the build on a threshold failure; the step
+        // script omits abortPipeline.
+        HarborServer harborServer = serverWithWaitingSettings(null, null, false);
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setServers(Collections.singletonList(harborServer));
+        config.save();
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Critical")));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, null, null, null, null, false));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatusSuccess(run);
+        jenkins.assertLogContains("abort pipeline false (server default)", run);
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals(ReportDecision.PASSED_WITH_FINDINGS.name(), report.getDecision());
+    }
+
+    @Test
+    public void stepSettingsOverrideServerDefaults() throws Exception {
+        // Step-level values win over the server-level ones.
+        HarborServer harborServer = serverWithWaitingSettings("1h", "30s", true);
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setServers(Collections.singletonList(harborServer));
+        config.save();
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "1s", null, null, null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Timed out waiting for Harbor scan result", run);
+        jenkins.assertLogContains("Using timeout '1s' (pipeline step)", run);
     }
 
     @Test

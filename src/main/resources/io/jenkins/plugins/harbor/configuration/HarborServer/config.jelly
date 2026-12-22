@@ -13,6 +13,15 @@
         <f:select/>
     </f:entry>
     <f:advanced>
+        <f:entry title="${%Timeout}" field="timeout">
+            <f:textbox placeholder="use global default"/>
+        </f:entry>
+        <f:entry title="${%Poll Interval}" field="pollInterval">
+            <f:textbox placeholder="use global default"/>
+        </f:entry>
+        <f:entry title="${%Abort Pipeline}" field="abortPipeline">
+            <f:checkbox default="true"/>
+        </f:entry>
         <f:entry title="${%Disable Https Certificate Check}" field="skipTlsVerify">
             <f:checkbox default="false"/>
         </f:entry>

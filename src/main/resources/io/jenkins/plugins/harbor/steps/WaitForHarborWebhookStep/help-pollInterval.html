@@ -1,6 +1,6 @@
 <div>
     How often to re-query Harbor for scan status while the Pipeline is paused waiting for a scan or
-    webhook. Defaults to <code>30s</code> and accepts the same duration formats as
-    <code>timeout</code>. Set to an empty value or <code>0</code> to disable polling and rely on
-    webhooks only.
+    webhook. Accepts the same duration formats as <code>timeout</code>. Leave empty to use the
+    Harbor server setting, then the global default (itself <code>30s</code>). Set to <code>0</code>
+    to disable polling and rely on webhooks only.
 </div>

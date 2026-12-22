@@ -42,13 +42,13 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
     private String fullImageName;
     private String imageDigest;
     private Severity severity;
-    private boolean abortPipeline = true;
-    private String timeout = DurationParser.DEFAULT_TIMEOUT;
-    private String pollInterval = DurationParser.DEFAULT_POLL_INTERVAL;
+    private Boolean abortPipeline;
+    private String timeout;
+    private String pollInterval;
 
     @DataBoundConstructor
     public WaitForHarborWebhookStep(
-            String server, String credentialsId, String fullImageName, Severity severity, boolean abortPipeline) {
+            String server, String credentialsId, String fullImageName, Severity severity, Boolean abortPipeline) {
         this.server = server;
         this.credentialsId = credentialsId;
         this.fullImageName = fullImageName;
@@ -109,18 +109,25 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         this.imageDigest = imageDigest;
     }
 
-    public boolean isAbortPipeline() {
+    /**
+     * Whether to abort the pipeline when the scan fails the threshold. When {@code null} the Harbor
+     * server setting is used, then the built-in default ({@code true}).
+     */
+    public Boolean getAbortPipeline() {
         return abortPipeline;
     }
 
     @DataBoundSetter
-    public void setAbortPipeline(boolean abortPipeline) {
+    public void setAbortPipeline(Boolean abortPipeline) {
         this.abortPipeline = abortPipeline;
     }
 
-    /** Maximum time to wait for the Harbor scan/webhook, for example {@code 30m}, {@code 1h}, {@code 45s}. */
+    /**
+     * Maximum time to wait for the Harbor scan/webhook, for example {@code 30m}, {@code 1h}, {@code 45s}.
+     * When unset, the Harbor server setting is used, then the global default (itself {@code 1h}).
+     */
     public String getTimeout() {
-        return timeout == null || timeout.trim().isEmpty() ? DurationParser.DEFAULT_TIMEOUT : timeout;
+        return timeout;
     }
 
     @DataBoundSetter
@@ -129,10 +136,11 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
     }
 
     /**
-     * Poll interval while waiting for scan completion. Empty or {@code 0} disables polling.
+     * Poll interval while waiting for scan completion. When unset, the Harbor server setting is
+     * used, then the global default (itself {@code 30s}). {@code 0} disables polling.
      */
     public String getPollInterval() {
-        return pollInterval == null ? DurationParser.DEFAULT_POLL_INTERVAL : pollInterval;
+        return pollInterval;
     }
 
     @DataBoundSetter
@@ -209,6 +217,9 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         public FormValidation doCheckTimeout(@QueryParameter String value) {
             if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
                 return FormValidation.ok();
+            }
+            if (value == null || value.trim().isEmpty()) {
+                return FormValidation.ok("Empty uses the server default, then the global default");
             }
             try {
                 DurationParser.parse(value);

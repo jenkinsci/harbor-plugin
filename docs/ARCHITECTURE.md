@@ -56,8 +56,11 @@ action. Keep Jenkins/OkHttp/Jackson types out of this package.
 
 `HarborClient`/`HarborClientImpl` own HTTP transport (OkHttp via `okhttp-api`), Basic Auth,
 Jenkins proxy selector integration, opt-in TLS bypass, request headers, and response parsing.
-Wire DTOs in `client/models` mirror the Harbor `/api/v2.0` JSON schema and must not leak into
-persisted build state.
+Response bodies are read with a configurable byte cap (default 10 MiB) so oversized Harbor
+responses cannot exhaust controller memory; the vulnerability additions endpoint is treated as a
+single report and findings are bounded to 200 when mapped into `ScanReport`. Wire DTOs in
+`client/models` mirror the Harbor `/api/v2.0` JSON schema and must not leak into persisted build
+state.
 
 ### `configuration`
 
@@ -169,3 +172,13 @@ or above the threshold. `decide` maps risk plus `abortPipeline` to `FAILED` or
   SARIF endpoints.
 - New Harbor versions are supported by extending `ScanOverviewResolver`/contract fixtures if their
   payloads differ; no Pipeline changes are expected.
+
+## Optional downstream integrations
+
+The stable integration contract is the `HarborScanReportAction` (`@ExportedBean` + JSON) and the
+SARIF 2.1.0 endpoint, validated against the official OASIS schema in `ReportFormatTest`. Checks API
+(`checks-api`) and Warnings NG are intentionally not hard dependencies: adding `checks-api` would
+introduce an optional plugin dependency for all users without a concrete demand yet, while Warnings
+NG's analysis-model already consumes SARIF. Teams that want SCM check runs or Warnings NG native
+results can publish or archive the SARIF/JSON endpoints in their Pipeline. Revisit native Checks
+API support if maintainers accept the optional dependency.

@@ -44,12 +44,14 @@ runs reuse it.
   nested repositories, BuildKit console and `docker inspect` formats.
 - `service/ScanOverviewResolverTest`: MIME preference (v1.1 → legacy v1.0 → deterministic
   fallback), null safety, wire-to-domain mapping.
-- `service/ReportFormatTest`: stable JSON and SARIF 2.1.0 structure, Harbor URL construction.
+- `service/ReportFormatTest`: stable JSON and SARIF 2.1.0 structure, validation against the
+  vendored official SARIF 2.1.0 schema (`SarifSchemaValidator`), Harbor URL construction.
 - `webhook/WebhookSecurityTest`: token header extraction, constant-time matching helper, payload
   validation, multi-resource helper behavior.
 - `service/WebhookRateLimiterTest`: per-source fixed-window limiting and window reset.
 - `service/ContractFixturesTest`: parses every fixture under `src/test/resources/.../contracts/`.
-- `client/HarborClientImplTest`: `MockWebServer` request/response contract.
+- `client/HarborClientImplTest`: `MockWebServer` request/response contract, including bounded
+  response reading for content-length and chunked oversized bodies.
 - `steps/WaitForHarborWebhookStepTest`: in-process pipeline behavior and build actions.
 - `service/HarborApiRetryTest`: retry classification (429/5xx/IO vs. 4xx/malformed JSON) and
   bounded exponential backoff.

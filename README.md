@@ -62,7 +62,9 @@ failure/success paths, and JSON/SARIF report assertions.
 - Vulnerability details are fetched from the artifact `additions/vulnerabilities` endpoint with
   `X-Accept-Vulnerabilities` advertising both MIME types. Harbor versions that do not expose an
   `addition_links.vulnerabilities` link still produce a summary report without individual
-  findings.
+  findings. The endpoint returns a single report (Harbor does not expose pagination for this
+  addition); responses are capped at 10 MiB to bound controller memory and stored findings are
+  truncated to 200 with `findingsTruncated`.
 - Projects must enable automatic scanning (or trigger scans manually) and configure a Harbor
   webhook policy for `SCANNING_COMPLETED` events if the pipeline should wait for a webhook.
 
@@ -241,7 +243,7 @@ Every terminal outcome (pass, threshold failure, scan error, or timeout) attache
 | Build page → **Harbor Scan Report** | Human-readable summary, severity counts, findings, and a link to the Harbor artifact. |
 | `.../harbor-scan-report/api/json` | Jenkins remote API export of the action (`@ExportedBean`). |
 | `.../harbor-scan-report/json` | Stable JSON report document with full metadata and stored findings. |
-| `.../harbor-scan-report/sarif` | SARIF 2.1.0 report consumable by GitHub code scanning, DefectDojo, and other SARIF tools. |
+| `.../harbor-scan-report/sarif` | SARIF 2.1.0 report consumable by GitHub code scanning, DefectDojo, Warnings NG analysis-model, and other SARIF tools. The generated document is validated against the official SARIF 2.1.0 schema in tests. |
 
 The JSON report includes server, image reference and digest, scanner name/vendor/version, scan
 status and report ID, timestamps and duration, overall severity, vulnerability totals/counts by
@@ -250,6 +252,11 @@ findings (up to 200, with `findingsTruncated`), and a message when applicable. D
 `PASSED`, `PASSED_WITH_FINDINGS`, `FAILED`, `ERROR`, and `TIMED_OUT`.
 
 Reports never contain credentials, authorization headers, or raw Harbor API response bodies.
+
+The `@ExportedBean` action, JSON endpoint, and SARIF document are the supported downstream
+contracts. Optional native Checks API (`checks-api`) and Warnings NG integrations are intentionally
+not hard dependencies; see [Architecture](docs/ARCHITECTURE.md#optional-downstream-integrations)
+for the integration decision.
 
 ## Security notes
 

@@ -130,6 +130,22 @@ class ReportFormatTest {
     }
 
     @Test
+    void sarifReportMatchesOfficialSarif210Schema() throws Exception {
+        JsonNode schema;
+        try (java.io.InputStream in = ReportFormatTest.class.getResourceAsStream(
+                "/io/jenkins/plugins/harbor/contracts/sarif-schema-2.1.0.json")) {
+            assertTrue(in != null, "SARIF schema fixture not found");
+            schema = MAPPER.readTree(in);
+        }
+        SarifSchemaValidator.validate(schema, MAPPER.readTree(SarifReportWriter.toSarif(sampleReport())));
+        SarifSchemaValidator.validate(schema, MAPPER.readTree(SarifReportWriter.toSarif(null)));
+        SarifSchemaValidator.validate(
+                schema,
+                MAPPER.readTree(SarifReportWriter.toSarif(
+                        ScanReport.builder().decision(ReportDecision.PASSED).build())));
+    }
+
+    @Test
     void harborUrlBuilderStripsApiSuffixAndKeepsPortalPath() {
         ExecutableImage image = ExecutableImage.parse("registry.example.com/library/ubuntu:22.04", "sha256:abc");
         assertEquals(

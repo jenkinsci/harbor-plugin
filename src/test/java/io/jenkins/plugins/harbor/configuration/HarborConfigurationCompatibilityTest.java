@@ -1,6 +1,7 @@
 package io.jenkins.plugins.harbor.configuration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +26,7 @@ class HarborConfigurationCompatibilityTest {
                 + "</io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration>";
         HarborPluginGlobalConfiguration config = (HarborPluginGlobalConfiguration) new XStream2().fromXML(legacyXml);
         assertEquals(Severity.High, config.getSeverity());
+        assertFalse(config.isRequireWebhookSecret());
         assertEquals(1, config.getServers().size());
         HarborServer server = config.getServers().get(0);
         assertEquals("Harbor", server.getName());
@@ -39,9 +41,19 @@ class HarborConfigurationCompatibilityTest {
                 new XStream2().fromXML("<io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration/>");
         assertTrue(config.getServers().isEmpty());
         assertEquals(Severity.High, config.getSeverity());
+        assertFalse(config.isRequireWebhookSecret());
         config.setSeverity(null);
         assertEquals(Severity.High, config.getSeverity());
         config.setServers(Collections.emptyList());
         assertEquals(0, config.getServers().size());
+    }
+
+    @Test
+    void strictWebhookSettingIsDeserialized() {
+        String xml = "<io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration>"
+                + "<requireWebhookSecret>true</requireWebhookSecret>"
+                + "</io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration>";
+        HarborPluginGlobalConfiguration config = (HarborPluginGlobalConfiguration) new XStream2().fromXML(xml);
+        assertTrue(config.isRequireWebhookSecret());
     }
 }

@@ -8,12 +8,14 @@ import hudson.model.RootAction;
 import hudson.model.UnprotectedRootAction;
 import hudson.security.csrf.CrumbExclusion;
 import io.jenkins.plugins.harbor.action.model.WebhookEventPayload;
+import io.jenkins.plugins.harbor.service.WebhookRateLimiter;
 import io.jenkins.plugins.harbor.service.WebhookRegistry;
 import io.jenkins.plugins.harbor.util.JsonParser;
 import io.jenkins.plugins.harbor.webhook.WebhookAuthenticator;
 import java.io.IOException;
 import java.io.Reader;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -31,14 +33,26 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
     private static final Logger logger = Logger.getLogger(HarborWebHookAction.class.getName());
     private static final String URL_NAME = "harbor-webhook";
     static final int MAX_PAYLOAD_SIZE_CHARS = 1024 * 1024;
+    public static final int MAX_CACHED_EVENTS = 10_000;
     private static final int BAD_REQUEST = HttpServletResponse.SC_BAD_REQUEST;
     private static final int UNAUTHORIZED = HttpServletResponse.SC_UNAUTHORIZED;
     private static final int PAYLOAD_TOO_LARGE = 413;
+    private static final int TOO_MANY_REQUESTS = 429;
+    private static final int MAX_REQUESTS_PER_MINUTE = 600;
     private static final Cache<String, HarborWebhookEvent> eventCache = Caffeine.newBuilder()
             .expireAfterWrite(2, TimeUnit.HOURS)
+            .maximumSize(MAX_CACHED_EVENTS)
             .recordStats()
             .build();
     private final transient WebhookRegistry registry = new WebhookRegistry();
+    private final transient WebhookRateLimiter rateLimiter =
+            new WebhookRateLimiter(MAX_REQUESTS_PER_MINUTE, TimeUnit.MINUTES.toMillis(1));
+    private final transient AtomicLong acceptedRequests = new AtomicLong();
+    private final transient AtomicLong rejectedUnauthorizedRequests = new AtomicLong();
+    private final transient AtomicLong rejectedOversizedRequests = new AtomicLong();
+    private final transient AtomicLong rejectedMalformedRequests = new AtomicLong();
+    private final transient AtomicLong rejectedRateLimitedRequests = new AtomicLong();
+    private final transient AtomicLong dispatchedEvents = new AtomicLong();
 
     public static HarborWebHookAction get() {
         return Jenkins.get().getExtensionList(RootAction.class).get(HarborWebHookAction.class);
@@ -59,8 +73,16 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
     @RequirePOST
     @SuppressWarnings("lgtm[jenkins/no-permission-check]")
     public void doIndex(StaplerRequest req, StaplerResponse rsp) throws IOException {
+        String remoteHost = req.getRemoteHost();
+        if (!rateLimiter.allow(remoteHost, System.currentTimeMillis())) {
+            rejectedRateLimitedRequests.incrementAndGet();
+            logger.warning("Rejected Harbor webhook request from " + remoteHost + ": rate limit exceeded");
+            rsp.sendError(TOO_MANY_REQUESTS, "Too many requests");
+            return;
+        }
         if (!WebhookAuthenticator.isAuthorized(req)) {
-            logger.warning("Rejected unauthenticated Harbor webhook request from " + req.getRemoteHost());
+            rejectedUnauthorizedRequests.incrementAndGet();
+            logger.warning("Rejected unauthenticated Harbor webhook request from " + remoteHost);
             rsp.sendError(UNAUTHORIZED, "Unauthorized");
             return;
         }
@@ -69,12 +91,14 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
         try {
             payload = readBoundedPayload(req);
         } catch (PayloadTooLargeException e) {
-            logger.warning("Rejected oversized Harbor webhook payload from " + req.getRemoteHost());
+            rejectedOversizedRequests.incrementAndGet();
+            logger.warning("Rejected oversized Harbor webhook payload from " + remoteHost);
             rsp.sendError(PAYLOAD_TOO_LARGE, "Payload too large");
             return;
         }
 
         if (payload == null || payload.trim().isEmpty()) {
+            rejectedMalformedRequests.incrementAndGet();
             rsp.sendError(BAD_REQUEST, "Empty webhook payload");
             return;
         }
@@ -88,18 +112,22 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
             if (logger.isLoggable(Level.FINE)) {
                 logger.fine("Accepted Harbor webhook event type="
                         + webhookEventPayload.getType() + " resources="
-                        + harborWebhookEvent.getResources().size() + " from=" + req.getRemoteHost());
+                        + harborWebhookEvent.getResources().size() + " from=" + remoteHost);
             }
+            acceptedRequests.incrementAndGet();
             registry.dispatch(harborWebhookEvent);
+            dispatchedEvents.incrementAndGet();
             rsp.setStatus(HttpServletResponse.SC_OK);
         } catch (JsonProcessingException | IllegalArgumentException e) {
+            rejectedMalformedRequests.incrementAndGet();
             if (logger.isLoggable(Level.FINE)) {
-                logger.log(Level.FINE, "Rejected malformed Harbor webhook payload from " + req.getRemoteHost(), e);
+                logger.log(Level.FINE, "Rejected malformed Harbor webhook payload from " + remoteHost, e);
             }
             rsp.sendError(BAD_REQUEST, "Invalid Harbor webhook payload");
         } catch (RuntimeException e) {
             // Never surface malformed input as an HTTP 500; listeners already isolate their own failures.
-            logger.log(Level.WARNING, "Failed to process Harbor webhook payload from " + req.getRemoteHost(), e);
+            rejectedMalformedRequests.incrementAndGet();
+            logger.log(Level.WARNING, "Failed to process Harbor webhook payload from " + remoteHost, e);
             rsp.sendError(BAD_REQUEST, "Invalid Harbor webhook payload");
         }
     }
@@ -163,6 +191,30 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
 
     public HarborWebhookEvent getWebhookEventForDigest(String digest) {
         return digest == null ? null : eventCache.getIfPresent(digest);
+    }
+
+    public long getAcceptedRequests() {
+        return acceptedRequests.get();
+    }
+
+    public long getRejectedUnauthorizedRequests() {
+        return rejectedUnauthorizedRequests.get();
+    }
+
+    public long getRejectedOversizedRequests() {
+        return rejectedOversizedRequests.get();
+    }
+
+    public long getRejectedMalformedRequests() {
+        return rejectedMalformedRequests.get();
+    }
+
+    public long getRejectedRateLimitedRequests() {
+        return rejectedRateLimitedRequests.get();
+    }
+
+    public long getDispatchedEvents() {
+        return dispatchedEvents.get();
     }
 
     private static final class PayloadTooLargeException extends IOException {

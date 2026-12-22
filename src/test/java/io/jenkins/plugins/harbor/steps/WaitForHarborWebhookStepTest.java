@@ -2,6 +2,7 @@ package io.jenkins.plugins.harbor.steps;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
@@ -318,6 +319,67 @@ public class WaitForHarborWebhookStepTest {
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
         jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
         assertEquals(0, HarborWebHookAction.get().getListenerCount());
+        HarborWebHookAction action = HarborWebHookAction.get();
+        assertEquals(1, action.getAcceptedRequests());
+        assertEquals(1, action.getDispatchedEvents());
+        assertTrue(action.getRejectedUnauthorizedRequests() >= 2);
+    }
+
+    @Test
+    public void strictWebhookAuthenticationRejectsWhenNoSecretConfigured() throws Exception {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setRequireWebhookSecret(true);
+        config.save();
+
+        String fixture = readFixture("webhook-scanning-completed.json");
+        assertEquals(HttpURLConnection.HTTP_UNAUTHORIZED, postWebhookResponseCode(fixture, null, null));
+        assertEquals(
+                HttpURLConnection.HTTP_UNAUTHORIZED,
+                postWebhookResponseCode(fixture, "Authorization", "Bearer anything"));
+        assertEquals(2, HarborWebHookAction.get().getRejectedUnauthorizedRequests());
+        assertEquals(0, HarborWebHookAction.get().getAcceptedRequests());
+    }
+
+    @Test
+    public void strictWebhookAuthenticationRequiresMatchingConfiguredSecret() throws Exception {
+        SystemCredentialsProvider.getInstance()
+                .getCredentials()
+                .add(new StringCredentialsImpl(
+                        CredentialsScope.GLOBAL, "webhook-secret", null, Secret.fromString("s3cr3t")));
+        configureServer("webhook-secret", null);
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setRequireWebhookSecret(true);
+        config.save();
+
+        String fixture = readFixture("webhook-scanning-completed.json");
+        assertEquals(HttpURLConnection.HTTP_UNAUTHORIZED, postWebhookResponseCode(fixture, null, null));
+        assertEquals(
+                HttpURLConnection.HTTP_UNAUTHORIZED, postWebhookResponseCode(fixture, "Authorization", "Bearer wrong"));
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(fixture, "Authorization", "Bearer s3cr3t"));
+        assertEquals(1, HarborWebHookAction.get().getAcceptedRequests());
+    }
+
+    @Test
+    public void webhookCacheIsBoundedAndConsumedAfterTerminalDecision() throws Exception {
+        assertEquals(
+                HarborWebHookAction.MAX_CACHED_EVENTS,
+                HarborWebHookAction.getEventCache().policy().eviction().get().getMaximum());
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        WorkflowJob job = createPipelineJob("High", true);
+        java.util.concurrent.Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        server.takeRequest();
+
+        String fixture = readFixture("webhook-scanning-completed.json");
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(fixture, null, null));
+        WorkflowRun run = runFuture.get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        assertNull(HarborWebHookAction.getEventCache().getIfPresent(DIGEST));
+        assertEquals(1, run.getActions(HarborScanReportAction.class).size());
+
+        // Duplicate delivery is accepted idempotently and does not add another report or listener.
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(fixture, null, null));
+        assertEquals(1, run.getActions(HarborScanReportAction.class).size());
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
     }
 
     @Test
@@ -332,6 +394,7 @@ public class WaitForHarborWebhookStepTest {
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("not-json", null, null));
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("{}", null, null));
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("", null, null));
+        assertEquals(4, HarborWebHookAction.get().getRejectedMalformedRequests());
     }
 
     @Test

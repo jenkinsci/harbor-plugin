@@ -73,6 +73,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     private boolean paused;
     private boolean waiting;
     private boolean vulnerabilityAdditionAvailable;
+    private boolean missingScanOverviewLogged;
     private transient ScheduledFuture<?> timeoutFuture;
     private transient ScheduledFuture<?> pollFuture;
 
@@ -217,12 +218,54 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             return true;
         }
         if (outcome == null) {
-            writeLog(
-                    "The Artifact api cannot get scan overview, Please check whether you have enabled image scanning.%n");
+            logMissingScanOverview(server, credentials);
             return false;
         }
         vulnerabilityAdditionAvailable = outcome.isVulnerabilityAdditionAvailable();
         return evaluateOutcome(outcome);
+    }
+
+    /**
+     * Emits actionable diagnostics when Harbor reports no scan overview for the artifact: the
+     * project's auto-scan setting (best effort), the Harbor UI artifact URL, and how to trigger a
+     * scan manually. Logged once per execution to avoid flooding the log while polling.
+     */
+    private void logMissingScanOverview(HarborServer server, StandardUsernamePasswordCredentials credentials) {
+        if (missingScanOverviewLogged) {
+            return;
+        }
+        missingScanOverviewLogged = true;
+        StringBuilder message = new StringBuilder();
+        message.append("Harbor returned no scan overview for artifact '")
+                .append(image.getImageName())
+                .append("' (project '")
+                .append(image.getProject())
+                .append("').");
+        Boolean autoScan = new HarborScanService().fetchProjectAutoScan(server, credentials, image.getProject());
+        if (autoScan == null) {
+            message.append(" Could not read the project auto-scan setting.");
+        } else if (!autoScan) {
+            message.append(" Automatic image scanning is DISABLED for project '")
+                    .append(image.getProject())
+                    .append("' in Harbor. Enable it in the Harbor project configuration.");
+        } else {
+            message.append(" The project has automatic scanning enabled, but this artifact has not been scanned.");
+        }
+        String artifactUrl = HarborUrlBuilder.artifactUrl(server.getBaseUrl(), image);
+        if (!artifactUrl.isEmpty()) {
+            message.append(" View it in Harbor: ").append(artifactUrl);
+        }
+        message.append(" If the image was pushed by an earlier build, re-pushing the same digest and tag does not ")
+                .append("trigger a new scan; trigger one manually with POST ")
+                .append("/api/v2.0/projects/")
+                .append(image.getProject())
+                .append("/repositories/")
+                .append(image.getRepository())
+                .append("/artifacts/")
+                .append(image.getImageDigest())
+                .append("/scan or use the Scan button in the Harbor UI.");
+        writeLog(message.toString());
+        writeLog("%n");
     }
 
     private ScanOutcome fetchScanOutcomeWithRetry(HarborServer server, StandardUsernamePasswordCredentials credentials)

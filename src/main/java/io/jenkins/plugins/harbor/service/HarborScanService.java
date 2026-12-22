@@ -1,6 +1,7 @@
 package io.jenkins.plugins.harbor.service;
 
 import com.cloudbees.plugins.credentials.common.StandardUsernamePasswordCredentials;
+import edu.umd.cs.findbugs.annotations.Nullable;
 import io.jenkins.plugins.harbor.client.HarborClientImpl;
 import io.jenkins.plugins.harbor.client.models.Artifact;
 import io.jenkins.plugins.harbor.client.models.NativeReportSummary;
@@ -55,6 +56,22 @@ public class HarborScanService {
                     && artifact.getAdditionLinks().containsKey("vulnerabilities"));
         }
         return outcome;
+    }
+
+    /**
+     * Best-effort diagnostics query: the project's {@code auto_scan} metadata value.
+     *
+     * @return {@code true}/{@code false} when Harbor reports the setting, {@code null} when the
+     *     query fails or the setting is absent; never throws
+     */
+    @Nullable
+    public Boolean fetchProjectAutoScan(
+            HarborServer server, StandardUsernamePasswordCredentials credentials, String projectName) {
+        try {
+            return newClient(server, credentials).getProjectAutoScan(projectName);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public FindingResult fetchFindings(

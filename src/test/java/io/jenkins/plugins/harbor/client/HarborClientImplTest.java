@@ -162,6 +162,24 @@ public class HarborClientImplTest {
     }
 
     @Test
+    public void getProjectAutoScanReadsMetadataAndToleratesMissingValues() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody("{\"project_id\":1,\"name\":\"beijing\","
+                        + "\"metadata\":{\"public\":\"true\",\"auto_scan\":\"true\"}}")
+                .addHeader("Content-Type", "application/json"));
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody("{\"project_id\":2,\"name\":\"library\",\"metadata\":{\"public\":\"true\"}}")
+                .addHeader("Content-Type", "application/json"));
+
+        assertEquals(Boolean.TRUE, client(false).getProjectAutoScan("beijing"));
+        assertEquals("/api/v2.0/projects/beijing", server.takeRequest().getPath());
+        assertNull(client(false).getProjectAutoScan("library"));
+        server.takeRequest();
+    }
+
+    @Test
     public void listAllRepositoriesParsesArray() throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)

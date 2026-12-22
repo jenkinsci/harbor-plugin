@@ -6,17 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.domain.ConfigurationChange;
 import java.util.List;
-import org.junit.Rule;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+@WithJenkins
 public class HarborConfigurationAuditTest {
 
-    @Rule
-    public JenkinsRule j = new JenkinsRule();
-
     @Test
-    public void securityRelevantChangesAreRecordedWithAnActor() {
+    public void securityRelevantChangesAreRecordedWithAnActor(JenkinsRule j) {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         config.setSeverity(Severity.High);
         config.setTimeout("1h");
@@ -42,7 +40,7 @@ public class HarborConfigurationAuditTest {
     }
 
     @Test
-    public void noEntryIsRecordedWhenNothingChanged() {
+    public void noEntryIsRecordedWhenNothingChanged(JenkinsRule j) {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         config.setSeverity(Severity.High);
         HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
@@ -52,7 +50,7 @@ public class HarborConfigurationAuditTest {
     }
 
     @Test
-    public void changeHistoryIsRenderedOnTheGlobalConfigurationPage() throws Exception {
+    public void changeHistoryIsRenderedOnTheGlobalConfigurationPage(JenkinsRule j) throws Exception {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         config.setSeverity(Severity.High);
         HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
@@ -67,7 +65,7 @@ public class HarborConfigurationAuditTest {
     }
 
     @Test
-    public void changeLogIsBoundedAndNewestFirst() {
+    public void changeLogIsBoundedAndNewestFirst(JenkinsRule j) {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         for (int i = 0; i < 150; i++) {
             config.setSeverity(i % 2 == 0 ? Severity.High : Severity.Critical);

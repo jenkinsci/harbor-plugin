@@ -1,11 +1,11 @@
 package io.jenkins.plugins.harbor.client;
 
-import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertThrows;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
@@ -24,11 +24,11 @@ import java.util.Map;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.ClassRule;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 /**
  * Exercises HarborClientImpl against a local fake Harbor (MockWebServer): URL construction, query
@@ -36,6 +36,7 @@ import org.jvnet.hudson.test.JenkinsRule;
  * required. A JenkinsRule instance is needed because the okhttp client installs a Jenkins proxy
  * selector that reads the global proxy configuration on every request.
  */
+@WithJenkins
 public class HarborClientImplTest {
 
     private static final String ARTIFACT_JSON = "{\"id\":1,\"digest\":\"sha256:a1b2c3\","
@@ -45,18 +46,15 @@ public class HarborClientImplTest {
     private static final String REPOSITORIES_JSON =
             "[{\"name\":\"ubuntu\",\"namespace\":\"library\"},{\"name\":\"alpine\",\"namespace\":\"library\"}]";
 
-    @ClassRule
-    public static JenkinsRule jenkins = new JenkinsRule();
-
     private MockWebServer server;
 
-    @Before
+    @BeforeEach
     public void setUp() throws IOException {
         server = new MockWebServer();
         server.start();
     }
 
-    @After
+    @AfterEach
     public void tearDown() throws IOException {
         server.shutdown();
     }
@@ -78,7 +76,8 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void rejectsOversizedResponseByContentLengthAndSizeLimitIsConfigurable() throws Exception {
+    public void rejectsOversizedResponseByContentLengthAndSizeLimitIsConfigurable(JenkinsRule jenkins)
+            throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setBody(ARTIFACT_JSON)
@@ -90,7 +89,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void rejectsOversizedChunkedResponseWhileStreaming() throws Exception {
+    public void rejectsOversizedChunkedResponseWhileStreaming(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setChunkedBody(ARTIFACT_JSON, 8)
@@ -100,7 +99,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void acceptsResponseAtSizeLimit() throws Exception {
+    public void acceptsResponseAtSizeLimit(JenkinsRule jenkins) throws Exception {
         byte[] body = ARTIFACT_JSON.getBytes(StandardCharsets.UTF_8);
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
@@ -112,7 +111,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getArtifactBuildsUrlQueryAndHeaders() throws Exception {
+    public void getArtifactBuildsUrlQueryAndHeaders(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setBody(ARTIFACT_JSON)
@@ -147,7 +146,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getArtifactSendsBasicAuthWhenCredentialsProvided() throws Exception {
+    public void getArtifactSendsBasicAuthWhenCredentialsProvided(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setBody(ARTIFACT_JSON)
@@ -162,7 +161,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getProjectAutoScanReadsMetadataAndToleratesMissingValues() throws Exception {
+    public void getProjectAutoScanReadsMetadataAndToleratesMissingValues(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setBody("{\"project_id\":1,\"name\":\"beijing\","
@@ -180,7 +179,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void listAllRepositoriesParsesArray() throws Exception {
+    public void listAllRepositoriesParsesArray(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setBody(REPOSITORIES_JSON)
@@ -193,7 +192,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void nonSuccessResponseThrowsHarborRequestException() throws Exception {
+    public void nonSuccessResponseThrowsHarborRequestException(JenkinsRule jenkins) throws Exception {
         server.enqueue(
                 new MockResponse().setResponseCode(404).setBody("{\"errors\":[{\"message\":\"artifact not found\"}]}"));
 
@@ -206,7 +205,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getArtifactParsesAdditionLinksAndLegacyMimeOverview() throws Exception {
+    public void getArtifactParsesAdditionLinksAndLegacyMimeOverview(JenkinsRule jenkins) throws Exception {
         String body = "{\"id\":1,\"digest\":\"sha256:a1b2c3\","
                 + "\"addition_links\":{\"vulnerabilities\":{\"href\":\"/api/v2.0/projects/library/"
                 + "repositories/ubuntu/artifacts/sha256:a1b2c3/additions/vulnerabilities\","
@@ -223,7 +222,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getVulnerabilitiesAdditionRequestsAndParsesPreferredReport() throws Exception {
+    public void getVulnerabilitiesAdditionRequestsAndParsesPreferredReport(JenkinsRule jenkins) throws Exception {
         String report = "{\"application/vnd.security.vulnerability.report; version=1.1\":{"
                 + "\"severity\":\"High\",\"scanner\":{\"name\":\"Trivy\",\"vendor\":\"Aqua\","
                 + "\"version\":\"v0.76.2\"},\"vulnerabilities\":[{\"id\":\"CVE-2024-0001\","
@@ -249,7 +248,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getVulnerabilitiesAdditionFallsBackToLegacyMime() throws Exception {
+    public void getVulnerabilitiesAdditionFallsBackToLegacyMime(JenkinsRule jenkins) throws Exception {
         String report = "{\"application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0\":{"
                 + "\"severity\":\"Low\",\"vulnerabilities\":[]}}";
         server.enqueue(new MockResponse().setResponseCode(200).setBody(report));
@@ -260,7 +259,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getVulnerabilitiesAdditionRejectsInvalidJson() throws Exception {
+    public void getVulnerabilitiesAdditionRejectsInvalidJson(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody("not json"));
         assertThrows(
                 io.jenkins.plugins.harbor.HarborException.class,
@@ -268,7 +267,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getArtifactDoubleEncodesNestedRepositoryName() throws Exception {
+    public void getArtifactDoubleEncodesNestedRepositoryName(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody(ARTIFACT_JSON));
 
         client(false).getArtifact("myproject", "my/nested/image", "sha256:a1b2c3", null);
@@ -280,7 +279,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void listArtifactsDoubleEncodesNestedRepositoryName() throws Exception {
+    public void listArtifactsDoubleEncodesNestedRepositoryName(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody("[]"));
 
         client(false).listArtifacts("myproject", "my/nested/image", null);
@@ -290,7 +289,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void getVulnerabilitiesAdditionDoubleEncodesNestedRepositoryName() throws Exception {
+    public void getVulnerabilitiesAdditionDoubleEncodesNestedRepositoryName(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody("{}"));
 
         client(false).getVulnerabilitiesAddition("myproject", "my/nested/image", "sha256:a1b2c3");
@@ -302,7 +301,7 @@ public class HarborClientImplTest {
     }
 
     @Test
-    public void pingReturnsResponseBody() throws Exception {
+    public void pingReturnsResponseBody(JenkinsRule jenkins) throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody("Pong"));
 
         assertEquals("Pong", client(false).getPing());

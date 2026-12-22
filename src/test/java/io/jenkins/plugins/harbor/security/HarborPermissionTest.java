@@ -12,27 +12,25 @@ import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
-import org.junit.Rule;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
+import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 
+@WithJenkins
 public class HarborPermissionTest {
 
-    @Rule
-    public JenkinsRule j = new JenkinsRule();
-
     @Test
-    public void configurePermissionIsRegisteredAndImpliedByAdminister() {
+    public void configurePermissionIsRegisteredAndImpliedByAdminister(JenkinsRule j) {
         assertTrue(PermissionGroup.getAll().contains(HarborPermissions.GROUP));
         assertEquals("ExtendHarborConfiguration", HarborPermissions.CONFIGURE.name);
         assertEquals(Jenkins.ADMINISTER, HarborPermissions.CONFIGURE.impliedBy);
     }
 
     @Test
-    public void formFillEndpointsRequireTheConfigurePermission() {
+    public void formFillEndpointsRequireTheConfigurePermission(JenkinsRule j) {
         j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
                 .grant(HarborPermissions.CONFIGURE)
                 .everywhere()
@@ -53,7 +51,7 @@ public class HarborPermissionTest {
     }
 
     @Test
-    public void administratorsAlwaysPassTheCheck() {
+    public void administratorsAlwaysPassTheCheck(JenkinsRule j) {
         j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
                 .grant(Jenkins.ADMINISTER)
                 .everywhere()
@@ -69,7 +67,7 @@ public class HarborPermissionTest {
     }
 
     @Test
-    public void configureRejectsContextsWithoutThePermission() {
+    public void configureRejectsContextsWithoutThePermission(JenkinsRule j) {
         j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy());
         try (ACLContext ctx = ACL.as2(authentication("nobody"))) {
             assertThrows(

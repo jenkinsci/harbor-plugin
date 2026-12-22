@@ -78,9 +78,13 @@ mvn test -Dtest=ClassNameTest
 mvn test -Dtest=ClassNameTest#methodName
 ```
 
-- Test classes using the JUnit4 `@Rule JenkinsRule` must use `org.junit.Test` (vintage engine), a
-  public class with a public `@Rule` field. Mixing Jupiter `@Test` with the JUnit4 `@Rule`
-  silently prevents `JenkinsRule` startup.
+- Tests run on JUnit 5 (Jupiter). The parent POM's `ban-junit4-imports.skip=false` enforces that
+  no `junit.*` or `org.junit.*` imports are introduced (use `org.junit.jupiter.*` and
+  `org.junit.jupiter.api.Assertions`; assertion messages are the last argument).
+- In-process Jenkins tests use JUnit 5: annotate the class with `@WithJenkins` and accept a
+  `JenkinsRule` parameter on each test method (or on `@BeforeEach`). Restart tests use
+  `@RegisterExtension JenkinsSessionExtension` (the JUnit 5 counterpart of JUnit 4's
+  `RestartableJenkinsRule`).
 - `src/spotbugs/excludesFilter.xml` is auto-activated by the parent POM and excludes the
   localizer-generated `Messages` classes from the method-naming-convention detector.
 

@@ -12,8 +12,11 @@ import io.jenkins.plugins.harbor.client.models.VulnerabilityReport;
 import io.jenkins.plugins.harbor.util.HarborConstants;
 import io.jenkins.plugins.harbor.util.JsonParser;
 import io.jenkins.plugins.okhttp.api.JenkinsOkHttpClient;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLEncoder;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
@@ -34,6 +37,7 @@ import okhttp3.ResponseBody;
 import okhttp3.logging.HttpLoggingInterceptor;
 
 public class HarborClientImpl implements HarborClient {
+    public static final int DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
     private static final int DEFAULT_CONNECT_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_READ_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_WRITE_TIMEOUT_SECONDS = 30;
@@ -47,6 +51,7 @@ public class HarborClientImpl implements HarborClient {
             "/projects/{project_name}/repositories/{repository_name}/artifacts/{reference}/additions/vulnerabilities";
     private final String baseUrl;
     private final OkHttpClient httpClient;
+    private final long maxResponseBytes;
 
     public HarborClientImpl(
             String baseUrl,
@@ -54,11 +59,25 @@ public class HarborClientImpl implements HarborClient {
             boolean isSkipTlsVerify,
             boolean debugLogging)
             throws NoSuchAlgorithmException, KeyManagementException {
+        this(baseUrl, credentials, isSkipTlsVerify, debugLogging, DEFAULT_MAX_RESPONSE_BYTES);
+    }
+
+    public HarborClientImpl(
+            String baseUrl,
+            StandardUsernamePasswordCredentials credentials,
+            boolean isSkipTlsVerify,
+            boolean debugLogging,
+            long maxResponseBytes)
+            throws NoSuchAlgorithmException, KeyManagementException {
+        if (maxResponseBytes <= 0) {
+            throw new IllegalArgumentException("maxResponseBytes must be greater than zero");
+        }
         String normalized = baseUrl == null ? "" : baseUrl.trim();
         while (normalized.endsWith("/")) {
             normalized = normalized.substring(0, normalized.length() - 1);
         }
         this.baseUrl = normalized;
+        this.maxResponseBytes = maxResponseBytes;
 
         // Create Http client
         OkHttpClient.Builder httpClientBuilder = JenkinsOkHttpClient.newClientBuilder(new OkHttpClient());
@@ -227,8 +246,7 @@ public class HarborClientImpl implements HarborClient {
                 .build();
         try (Response response = httpClient.newCall(request).execute()) {
             if (response.isSuccessful()) {
-                ResponseBody responseBody = response.body();
-                return responseBody == null ? "" : responseBody.string();
+                return readBoundedBody(httpUrl, response.body());
             }
             // Do not read or include the raw response body in exceptions: it may contain
             // details that should not end up in build logs or persisted reports.
@@ -238,6 +256,45 @@ public class HarborClientImpl implements HarborClient {
                     String.format(
                             "The server(%s) api response failed with HTTP %d %s.", httpUrl, response.code(), message));
         }
+    }
+
+    private String readBoundedBody(HttpUrl httpUrl, ResponseBody responseBody) throws IOException {
+        if (responseBody == null) {
+            return "";
+        }
+        long contentLength = responseBody.contentLength();
+        if (contentLength > maxResponseBytes) {
+            throw oversizedResponse(httpUrl);
+        }
+        Charset charset = StandardCharsets.UTF_8;
+        okhttp3.MediaType contentType = responseBody.contentType();
+        if (contentType != null) {
+            Charset declared = contentType.charset(StandardCharsets.UTF_8);
+            if (declared != null) {
+                charset = declared;
+            }
+        }
+        int initialCapacity = contentLength > 0 && contentLength <= Integer.MAX_VALUE ? (int) contentLength : 8192;
+        ByteArrayOutputStream output = new ByteArrayOutputStream(initialCapacity);
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        try (InputStream input = responseBody.byteStream()) {
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                total += read;
+                if (total > maxResponseBytes) {
+                    throw oversizedResponse(httpUrl);
+                }
+                output.write(buffer, 0, read);
+            }
+        }
+        return new String(output.toByteArray(), charset);
+    }
+
+    private HarborException oversizedResponse(HttpUrl httpUrl) {
+        return new HarborException(String.format(
+                "The Harbor API response from %s exceeds the maximum allowed size of %d bytes.",
+                httpUrl, maxResponseBytes));
     }
 
     private static final class TrustAllX509TrustManager implements X509TrustManager {

@@ -9,6 +9,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
+import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.action.model.VulnerabilityScanStatus;
 import io.jenkins.plugins.harbor.client.models.Artifact;
 import io.jenkins.plugins.harbor.client.models.NativeReportSummary;
@@ -74,6 +75,40 @@ public class HarborClientImplTest {
                         : null,
                 false,
                 false);
+    }
+
+    @Test
+    public void rejectsOversizedResponseByContentLengthAndSizeLimitIsConfigurable() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(ARTIFACT_JSON)
+                .addHeader("Content-Type", "application/json"));
+        HarborClientImpl client = new HarborClientImpl(baseUrl(), null, false, false, 16);
+        HarborException exception = assertThrows(
+                HarborException.class, () -> client.getArtifact("library", "ubuntu", "sha256:a1b2c3", null));
+        assertTrue(exception.getMessage().contains("exceeds the maximum allowed size of 16 bytes"));
+    }
+
+    @Test
+    public void rejectsOversizedChunkedResponseWhileStreaming() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setChunkedBody(ARTIFACT_JSON, 8)
+                .addHeader("Content-Type", "application/json"));
+        HarborClientImpl client = new HarborClientImpl(baseUrl(), null, false, false, 16);
+        assertThrows(HarborException.class, () -> client.getArtifact("library", "ubuntu", "sha256:a1b2c3", null));
+    }
+
+    @Test
+    public void acceptsResponseAtSizeLimit() throws Exception {
+        byte[] body = ARTIFACT_JSON.getBytes(StandardCharsets.UTF_8);
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(ARTIFACT_JSON)
+                .addHeader("Content-Type", "application/json"));
+        HarborClientImpl client = new HarborClientImpl(baseUrl(), null, false, false, body.length);
+        Artifact artifact = client.getArtifact("library", "ubuntu", "sha256:a1b2c3", null);
+        assertEquals("sha256:a1b2c3", artifact.getDigest());
     }
 
     @Test

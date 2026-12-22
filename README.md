@@ -108,6 +108,9 @@ Each Harbor server record has the following fields:
 | **Base URL** | yes | — | Harbor API base URL including `/api/v2.0`, for example `https://harbor.example.com/api/v2.0`. |
 | **Webhook Secret** | no | — | Secret text credential used to verify Harbor webhook deliveries to Jenkins. See [Webhook setup](#webhook-setup). |
 | **Default acceptable severity** | no | use global | Optional per-server threshold override. |
+| **Timeout** | no | use global | Optional per-server maximum wait time for a scan result. |
+| **Poll Interval** | no | use global | Optional per-server polling interval while a build is paused waiting for a scan. |
+| **Abort Pipeline** | no | `true` | When unchecked, builds using this server continue (with a recorded report) when the scan fails the threshold. A step-level `abortPipeline` argument overrides this. |
 | **Disable Https Certificate Check** | no | `false` | Opt-in insecure compatibility option: disables TLS certificate and hostname verification for Harbor API requests. Do not enable in production. |
 | **Debug Logging** | no | `false` | Logs only the HTTP request line and response status. Authorization headers and response bodies are never logged. |
 
@@ -167,9 +170,9 @@ node {
 | `fullImageName` | no | auto-detect | Full image reference pushed to Harbor, for example `harbor.example.com/team/repo:tag`. Supports registry ports, nested repository paths, and digest references. When omitted, the plugin extracts the image name and digest from recent Docker BuildKit push output in the build console. |
 | `imageDigest` | no | — | Optional explicit digest in the form `sha256:<64 hex characters>`. When set, the plugin skips `docker inspect` and queries Harbor with this digest. |
 | `severity` | no | server/global | Acceptable severity threshold: `Critical`, `High`, `Medium`, `Low`, or `Negligible`. When omitted, the Harbor server default and then the global default are used. |
-| `timeout` | no | global default (`1h`) | Maximum time to wait for the scan/webhook. Accepts values such as `30s`, `5m`, `1h`, `1h30m`, `1d`; a bare number is interpreted as minutes. Empty uses the global default. |
-| `pollInterval` | no | global default (`30s`) | How often to re-query Harbor for scan status while paused waiting for a scan or webhook. Accepts the same duration formats as `timeout`. Omitting the argument uses the global default; set to `0` to disable polling for this step. |
-| `abortPipeline` | no | `true` | When `true`, the build fails with an `AbortException` if the highest severity is at or above the threshold. When `false`, the build continues and the report records `PASSED_WITH_FINDINGS`. |
+| `timeout` | no | server, then global (`1h`) | Maximum time to wait for the scan/webhook. Accepts values such as `30s`, `5m`, `1h`, `1h30m`, `1d`; a bare number is interpreted as minutes. Omitting the argument falls back to the Harbor server record, then the global default. |
+| `pollInterval` | no | server, then global (`30s`) | How often to re-query Harbor for scan status while paused waiting for a scan or webhook. Accepts the same duration formats as `timeout`. Omitting the argument falls back to the Harbor server record, then the global default; set to `0` to disable polling for this step. |
+| `abortPipeline` | no | server, then `true` | When `true`, the build fails with an `AbortException` if the highest severity is at or above the threshold. When `false`, the build continues and the report records `PASSED_WITH_FINDINGS`. Omitting the argument falls back to the Harbor server record, then `true`. |
 
 If the build console does not contain usable Docker push output and `fullImageName` is omitted,
 supply `fullImageName` explicitly (the step will run `docker inspect` against it to resolve the

@@ -29,6 +29,9 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
     private boolean skipTlsVerify = false;
     private boolean debugLogging = false;
     private Severity severity;
+    private String timeout;
+    private String pollInterval;
+    private Boolean abortPipeline;
 
     @DataBoundConstructor
     public HarborServer(
@@ -93,6 +96,36 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
     @DataBoundSetter
     public void setSeverity(Severity severity) {
         this.severity = severity;
+    }
+
+    /** Optional per-server timeout override; {@code null} uses the global default. */
+    public String getTimeout() {
+        return timeout;
+    }
+
+    @DataBoundSetter
+    public void setTimeout(String timeout) {
+        this.timeout = timeout;
+    }
+
+    /** Optional per-server poll interval override; {@code null} uses the global default. */
+    public String getPollInterval() {
+        return pollInterval;
+    }
+
+    @DataBoundSetter
+    public void setPollInterval(String pollInterval) {
+        this.pollInterval = pollInterval;
+    }
+
+    /** Optional per-server abort-pipeline policy; {@code null} falls back to aborting. */
+    public Boolean getAbortPipeline() {
+        return abortPipeline;
+    }
+
+    @DataBoundSetter
+    public void setAbortPipeline(Boolean abortPipeline) {
+        this.abortPipeline = abortPipeline;
     }
 
     @Extension

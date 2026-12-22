@@ -17,11 +17,13 @@
 - `src/main/java/io/jenkins/plugins/harbor/service/`
   - Pure/domain services: `SeverityPolicy`, `ImageResolver`, `ScanOverviewResolver`, `HarborScanService`, `WebhookRegistry`, `TimeoutScheduler`, `ScanReportRecorder`, `ScanReportJson`, `SarifReportWriter`, `HarborUrlBuilder`.
 - `src/main/java/io/jenkins/plugins/harbor/domain/`
-  - Immutable Jackson-free domain types: `ExecutableImage`, `ScanOutcome`, `ScanReport`, `VulnerabilitySummary`, `VulnerabilityFinding`, `ScanStatus`, `ReportDecision`, `ThresholdSource`.
+  - Immutable Jackson-free domain types: `ExecutableImage`, `ScanOutcome`, `ScanReport`, `VulnerabilitySummary`, `VulnerabilityFinding`, `ScanStatus`, `ReportDecision`, `ThresholdSource`, `ConfigurationChange` (audit-trail entry).
 - `src/main/java/io/jenkins/plugins/harbor/webhook/`
   - `WebhookAuthenticator`: constant-time shared-secret verification against configured `StringCredentials`.
 - `src/main/java/io/jenkins/plugins/harbor/configuration/`
-  - Global Jenkins configuration (global default severity) and named Harbor server records (optional server severity, webhook secret credential ID).
+  - Global Jenkins configuration (global default severity, waiting-policy defaults) and named Harbor server records (optional server severity, webhook secret credential ID). The global configuration is `@Symbol("harbor")` for JCasC and keeps a bounded in-memory audit trail of configuration changes (`ConfigurationSnapshot` diff in `configure()`).
+- `src/main/java/io/jenkins/plugins/harbor/security/`
+  - `HarborPermissions`: the `ExtendHarborConfiguration` permission (implied by `Jenkins.ADMINISTER`) guarding the global configure action and server form-fill endpoints.
 - `src/main/java/io/jenkins/plugins/harbor/client/`
   - OkHttp-based Harbor REST client, authentication, TLS, HTTP exception handling, and response models under `client/models/`.
 - `src/main/java/io/jenkins/plugins/harbor/action/`
@@ -63,6 +65,8 @@ mvn hpi:run
 - `mvn hpi:run` starts Jenkins locally at `http://localhost:8080/jenkins/`.
 - The automated test pyramid lives under `src/test/java` and runs without Docker or a real Harbor:
   - Pure unit tests under `domain/`, `service/`, `util/`, `webhook/` and `client/models/SeverityTest`: severity policy/precedence, duration parsing, image parsing/resolution, scan overview MIME fallback, report JSON/SARIF, webhook auth/validation, and Harbor payload contract fixtures under `src/test/resources/io/jenkins/plugins/harbor/contracts/`.
+  - `configuration/HarborConfigurationAuditTest` and `security/HarborPermissionTest`: bounded audit trail rendering on the global config page, and enforcement of the `ExtendHarborConfiguration` permission (grant via `MockAuthorizationStrategy`, denial via `ACL.as2`).
+  - `configuration/JCasCRoundTripTest`: configuration-as-code YAML round-trip against the `casc` test harness using `src/test/resources/io/jenkins/plugins/harbor/configuration/harbor-jcasc.yml`.
   - `client/HarborClientImplTest`: drives the OkHttp client against okhttp `MockWebServer` (a fake Harbor), including `addition_links` and the vulnerability additions endpoint (v1.1 + legacy v1.0). Needs a `JenkinsRule` because the client installs a Jenkins proxy selector that reads global proxy config on every request.
   - `steps/WaitForHarborWebhookStepTest`: in-process Jenkins (`JenkinsRule`) running real pipelines via `workflow-*` test dependencies; covers severity precedence/threshold abort/continue, timeout, webhook-driven pause/resume, forged/missing-secret rejection, malformed payloads, multi-resource aggregation, listener cleanup, and report action/API/JSON/SARIF/UI.
 - The Docker-based end-to-end test lives in `.github/workflows/e2e.yaml` (manual `workflow_dispatch` only) and runs a matrix of pinned Harbor releases (`v2.13.6`, `v2.14.6`, `v2.15.5`, `v2.16.0`): each job installs Harbor with Trivy, builds `src/test/pipeline/jenkins.Dockerfile` into a Jenkins image containing the plugin under test, runs `src/test/pipeline/Jenkinsfile.groovy` (threshold failure path) and `src/test/pipeline/Jenkinsfile.success.groovy` (below-threshold success path), verifies webhook secret delivery and scan report JSON/SARIF outputs. Supporting fixtures: `src/test/pipeline/jenkins.Dockerfile`, `e2e-configure.groovy`, `Dockerfile`, `success.Dockerfile`, `success-build-info.txt`. Update the README compatibility matrix only after a successful matrix run.
@@ -73,6 +77,12 @@ mvn hpi:run
 mvn test -Dtest=ClassNameTest
 mvn test -Dtest=ClassNameTest#methodName
 ```
+
+- Test classes using the JUnit4 `@Rule JenkinsRule` must use `org.junit.Test` (vintage engine), a
+  public class with a public `@Rule` field. Mixing Jupiter `@Test` with the JUnit4 `@Rule`
+  silently prevents `JenkinsRule` startup.
+- `src/spotbugs/excludesFilter.xml` is auto-activated by the parent POM and excludes the
+  localizer-generated `Messages` classes from the method-naming-convention detector.
 
 ## Commit and pull request conventions
 

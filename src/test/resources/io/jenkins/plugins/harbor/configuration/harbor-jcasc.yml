@@ -1,0 +1,13 @@
+unclassified:
+  harbor:
+    severity: Critical
+    requireWebhookSecret: false
+    timeout: 30m
+    pollInterval: 15s
+    servers:
+      - name: local
+        baseUrl: https://harbor.example.com/api/v2.0
+        severity: Low
+        timeout: 1h
+        pollInterval: 60s
+        abortPipeline: false

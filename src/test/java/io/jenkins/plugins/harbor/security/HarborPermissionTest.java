@@ -1,0 +1,85 @@
+package io.jenkins.plugins.harbor.security;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import hudson.security.ACL;
+import hudson.security.ACLContext;
+import hudson.security.AccessDeniedException3;
+import hudson.security.PermissionGroup;
+import hudson.util.ListBoxModel;
+import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
+import jenkins.model.Jenkins;
+import net.sf.json.JSONObject;
+import org.junit.Rule;
+import org.junit.Test;
+import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+
+public class HarborPermissionTest {
+
+    @Rule
+    public JenkinsRule j = new JenkinsRule();
+
+    @Test
+    public void configurePermissionIsRegisteredAndImpliedByAdminister() {
+        assertTrue(PermissionGroup.getAll().contains(HarborPermissions.GROUP));
+        assertEquals("ExtendHarborConfiguration", HarborPermissions.CONFIGURE.name);
+        assertEquals(Jenkins.ADMINISTER, HarborPermissions.CONFIGURE.impliedBy);
+    }
+
+    @Test
+    public void formFillEndpointsRequireTheConfigurePermission() {
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(HarborPermissions.CONFIGURE)
+                .everywhere()
+                .to("harbor-admin"));
+
+        // A user without the grant is denied.
+        try (ACLContext ctx = ACL.as2(authentication("someone-else"))) {
+            assertTrue(HarborPluginGlobalConfiguration.get()
+                    .doFillSeverityItems(null)
+                    .isEmpty());
+        }
+
+        // The granted user sees the severity choices.
+        try (ACLContext ctx = ACL.as2(authentication("harbor-admin"))) {
+            ListBoxModel items = HarborPluginGlobalConfiguration.get().doFillSeverityItems(null);
+            assertEquals(5, items.size());
+        }
+    }
+
+    @Test
+    public void administratorsAlwaysPassTheCheck() {
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.ADMINISTER)
+                .everywhere()
+                .to("admin"));
+        try (ACLContext ctx = ACL.as2(authentication("admin"))) {
+            assertTrue(HarborPermissions.canConfigure());
+            assertEquals(
+                    5,
+                    HarborPluginGlobalConfiguration.get()
+                            .doFillSeverityItems(null)
+                            .size());
+        }
+    }
+
+    @Test
+    public void configureRejectsContextsWithoutThePermission() {
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy());
+        try (ACLContext ctx = ACL.as2(authentication("nobody"))) {
+            assertThrows(
+                    AccessDeniedException3.class,
+                    () -> HarborPluginGlobalConfiguration.get()
+                            .configure((org.kohsuke.stapler.StaplerRequest) null, new JSONObject()));
+        }
+    }
+
+    private static Authentication authentication(String username) {
+        return new UsernamePasswordAuthenticationToken(username, "n/a");
+    }
+}

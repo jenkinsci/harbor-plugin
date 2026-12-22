@@ -43,16 +43,25 @@ help: ## List available targets
 
 # ---------- plugin ----------
 
+# The Jenkins 2.580 baseline requires JDK 21+ (Maven Enforcer fails fast); surface the
+# requirement at the make entry point instead of inside Maven's stack trace.
+.PHONY: require-jdk21
+require-jdk21:
+	@java -version 2>&1 | grep -qE '"(2[1-9]|[3-9][0-9])' || { \
+	  echo "JDK 21+ is required to build (Jenkins 2.580 baseline). Set JAVA_HOME, e.g.:"; \
+	  echo "  export JAVA_HOME=$$(/usr/libexec/java_home -v 21)  # macOS"; \
+	  exit 1; }
+
 .PHONY: build
-build: ## Build the plugin HPI (skips tests)
+build: require-jdk21 ## Build the plugin HPI (skips tests)
 	mvn -B -ntp package -DskipTests
 
 .PHONY: test
-test: ## Run unit + JenkinsRule tests
+test: require-jdk21 ## Run unit + JenkinsRule tests
 	mvn -B -ntp test
 
 .PHONY: verify
-verify: ## Full verification (tests, Spotless, SpotBugs)
+verify: require-jdk21 ## Full verification (tests, Spotless, SpotBugs)
 	mvn -B -ntp clean verify
 
 # ---------- local Harbor ----------

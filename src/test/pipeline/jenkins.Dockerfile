@@ -2,7 +2,7 @@
 # Runs the plugin under test plus the pipeline plugins the sample
 # src/test/pipeline/Jenkinsfile.groovy needs (docker.build / docker.withRegistry,
 # pipeline-from-SCM). Built by the workflow; not published anywhere.
-FROM jenkins/jenkins:lts-jdk17
+FROM jenkins/jenkins:lts-jdk21
 
 USER root
 # docker CLI so pipeline `docker` steps can talk to the host daemon via the mounted socket

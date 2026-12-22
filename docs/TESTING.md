@@ -2,14 +2,14 @@
 
 The test suite runs without Docker or a real Harbor instance and follows a pyramid from pure JUnit
 to `JenkinsRule` pipelines. A separate E2E workflow (manual or weekly scheduled) exercises real
-Harbor releases. Run `mvn clean verify` with both JDK 17 and JDK 21 when changing the platform or
+Harbor releases. Run `mvn clean verify` with both JDK 21 and JDK 25 when changing the platform or
 dependencies.
 
 ## Test pyramid
 
 | Layer | Location | What it covers | Needs |
 | --- | --- | --- | --- |
-| Pure unit tests | `src/test/java/io/jenkins/plugins/harbor/**` (non-`JenkinsRule` tests) | Severity policy, duration parsing, image parsing/resolution, scan overview MIME selection, report JSON/SARIF, webhook authentication/validation, contract fixtures | JDK 17 + Maven |
+| Pure unit tests | `src/test/java/io/jenkins/plugins/harbor/**` (non-`JenkinsRule` tests) | Severity policy, duration parsing, image parsing/resolution, scan overview MIME selection, report JSON/SARIF, webhook authentication/validation, contract fixtures | JDK 21 + Maven |
 | HTTP client tests | `src/test/java/io/jenkins/plugins/harbor/client/HarborClientImplTest.java` | Harbor request shape, Basic Auth, headers, `addition_links`, vulnerability additions endpoint with v1.1 and legacy v1.0 payloads, error responses | `MockWebServer` + `JenkinsRule` (proxy selector reads Jenkins proxy config) |
 | Pipeline tests | `src/test/java/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookStepTest.java` | Real pipelines in an in-process Jenkins: threshold pass/fail/continue, severity precedence, timeout, polling fallback/disable, transient API retry, webhook pause/resume, forged/missing-secret rejection, strict webhook mode, malformed payloads, duplicate deliveries, cache consumption/bounds, multi-resource aggregation, listener cleanup, report action and JSON/SARIF/UI endpoints | `workflow-*` test dependencies + `JenkinsRule` |
 | Restart tests | `src/test/java/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookRestartTest.java` | Paused execution survives a controller restart: CPS serialization, webhook resume, timeout reconstruction | `RestartableJenkinsRule` |

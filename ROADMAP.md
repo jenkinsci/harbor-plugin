@@ -6,10 +6,11 @@ issues/PRs should be added when they are created.
 
 - **Baseline reviewed:** `master` (Jenkins baseline 2.479.x, Java 17, Harbor API v2.0)
 - **Status legend:** `[ ]` planned, `[~]` in progress, `[x]` done
-- **Implementation status:** all milestones M1–M6 implemented and committed on `master`
-  (verified at `3847f7c` on 2026-12-22; `mvn clean verify` on JDK 17 passes with 99 tests,
+- **Implementation status:** all milestones M1–M10 implemented and committed on `master`
+  (M7–M10 landed via #50/#51/#52/#53 on 2026-12-22; `mvn clean verify` green with 132 tests,
   1 skipped, Spotless and SpotBugs clean)
-- **Next phase:** M7–M10 planned (see [Review of M1–M6](#review-of-m1m6-2026-12-22) and
+- **Next phase:** M11 landed the Java 21-only LTS baseline upgrade (2.580.3); M7–M10 recorded in
+  [Next phase milestones](#next-phase-milestones-m7m10)
   [Next phase milestones](#next-phase-milestones-m7m10))
 
 ## Review of M1–M6 (2026-12-22)
@@ -429,6 +430,28 @@ evidence continuous.
 Acceptance: execution class is reduced to orchestration with pure logic unit-tested; the current
 Jenkins LTS baseline is green on Java 17/21; a wrong JDK fails with an actionable message;
 scheduled E2E evidence keeps the compatibility matrix current.
+
+### M11 — Java 21+ platform baseline (P1)
+
+Goal: track the Jenkins LTS baseline onto the current Java 21-only line as a coordinated change.
+
+- [x] Upgrade the Jenkins baseline/BOM from 2.541.3 to 2.580.3 (BOM `7583.vcc321db_c34c1`);
+      per the [Jenkins Java support policy](https://www.jenkins.io/doc/book/platform-information/support-policy-java/)
+      Java 17 ended with the final LTS 2.541.3 and Java 21 is supported until September 2027.
+      The [baseline guide](https://www.jenkins.io/doc/developer/plugin-development/choosing-jenkins-baseline/)
+      currently recommends 2.555.3/2.568.3; 2.580.3 (active LTS line with the newest security
+      fixes) was chosen deliberately. Baseline ≥ 2.356 avoids implied plugin dependencies.
+- [x] Align the test-only MockWebServer dependency with the OkHttp version managed by the new
+      BOM (5.5.0).
+- [x] Raise the Maven Enforcer rule to JDK 21+ with an actionable message; the hpi packaging
+      itself also fails fast on older JDKs.
+- [x] Update CI matrix (JDK 21 + 25), E2E fixture base image (`lts-jdk21`), README/AGENTS/docs
+      requirements.
+- [ ] Verify the weekly E2E matrix run against the new baseline and refresh the README
+      compatibility matrix from that evidence.
+
+Acceptance: `mvn clean verify` green on JDK 21 (and 25); a JDK 17 build fails with the actionable
+Enforcer message; docs consistently state Java 21+ requirements.
 
 ### Next-phase open questions
 

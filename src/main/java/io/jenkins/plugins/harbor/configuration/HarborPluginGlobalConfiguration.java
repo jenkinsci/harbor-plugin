@@ -5,6 +5,7 @@ import hudson.Util;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.client.models.Severity;
+import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -27,6 +28,8 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
     private List<HarborServer> servers;
     private Severity severity = Severity.High;
     private boolean requireWebhookSecret = false;
+    private String timeout = DurationParser.DEFAULT_TIMEOUT;
+    private String pollInterval = DurationParser.DEFAULT_POLL_INTERVAL;
 
     public HarborPluginGlobalConfiguration() {
         load();
@@ -85,13 +88,49 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
         this.requireWebhookSecret = requireWebhookSecret;
     }
 
+    /**
+     * Global default maximum wait time for a scan result, used when the Pipeline step does not set
+     * {@code timeout}. Defaults to {@code 1h}.
+     */
+    public String getTimeout() {
+        return timeout == null || timeout.trim().isEmpty() ? DurationParser.DEFAULT_TIMEOUT : timeout;
+    }
+
+    public void setTimeout(String timeout) {
+        this.timeout = timeout;
+    }
+
+    /**
+     * Global default polling interval while a step waits for a scan result, used when the Pipeline
+     * step does not set {@code pollInterval}. Defaults to {@code 30s}.
+     */
+    public String getPollInterval() {
+        return pollInterval == null || pollInterval.trim().isEmpty()
+                ? DurationParser.DEFAULT_POLL_INTERVAL
+                : pollInterval;
+    }
+
+    public void setPollInterval(String pollInterval) {
+        this.pollInterval = pollInterval;
+    }
+
     @Override
     public boolean configure(StaplerRequest req, JSONObject json) throws FormException {
         req.bindJSON(this, json);
         validateServers();
         validateWebhookConfiguration();
+        validateDurations();
         save();
         return true;
+    }
+
+    private void validateDurations() throws FormException {
+        try {
+            DurationParser.parse(getTimeout());
+            DurationParser.parsePollIntervalMillis(getPollInterval());
+        } catch (IllegalArgumentException e) {
+            throw new FormException(e.getMessage(), "timeout");
+        }
     }
 
     private void validateWebhookConfiguration() throws FormException {

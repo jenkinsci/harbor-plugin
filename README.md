@@ -94,6 +94,8 @@ On `Manage Jenkins` → `System` → `Harbor` you can set:
 
 | Field | Default | Description |
 | --- | --- | --- |
+| **Default timeout** | `1h` | Global default maximum wait time for a scan result, used when the Pipeline step does not set `timeout`. |
+| **Default poll interval** | `30s` | Global default polling interval while waiting, used when the Pipeline step does not set `pollInterval`. Set to `0` to disable polling globally. |
 | **Default acceptable severity** | `High` | Global threshold applied when neither the Pipeline step nor the Harbor server overrides it. |
 | **Require webhook secret** | `false` | When enabled, webhook deliveries are rejected with `401` unless a matching Webhook Secret is configured on a Harbor server and presented. Enable in production after configuring webhook secrets. |
 | **Harbor Servers** | empty | One or more named Harbor server records. |
@@ -165,8 +167,8 @@ node {
 | `fullImageName` | no | auto-detect | Full image reference pushed to Harbor, for example `harbor.example.com/team/repo:tag`. Supports registry ports, nested repository paths, and digest references. When omitted, the plugin extracts the image name and digest from recent Docker BuildKit push output in the build console. |
 | `imageDigest` | no | — | Optional explicit digest in the form `sha256:<64 hex characters>`. When set, the plugin skips `docker inspect` and queries Harbor with this digest. |
 | `severity` | no | server/global | Acceptable severity threshold: `Critical`, `High`, `Medium`, `Low`, or `Negligible`. When omitted, the Harbor server default and then the global default are used. |
-| `timeout` | no | `1h` | Maximum time to wait for the scan/webhook. Accepts values such as `30s`, `5m`, `1h`, `1h30m`, `1d`; a bare number is interpreted as minutes. |
-| `pollInterval` | no | `30s` | How often to re-query Harbor for scan status while paused waiting for a scan or webhook. Accepts the same duration formats as `timeout`. Set to an empty value or `0` to disable polling. |
+| `timeout` | no | global default (`1h`) | Maximum time to wait for the scan/webhook. Accepts values such as `30s`, `5m`, `1h`, `1h30m`, `1d`; a bare number is interpreted as minutes. Empty uses the global default. |
+| `pollInterval` | no | global default (`30s`) | How often to re-query Harbor for scan status while paused waiting for a scan or webhook. Accepts the same duration formats as `timeout`. Omitting the argument uses the global default; set to `0` to disable polling for this step. |
 | `abortPipeline` | no | `true` | When `true`, the build fails with an `AbortException` if the highest severity is at or above the threshold. When `false`, the build continues and the report records `PASSED_WITH_FINDINGS`. |
 
 If the build console does not contain usable Docker push output and `fullImageName` is omitted,

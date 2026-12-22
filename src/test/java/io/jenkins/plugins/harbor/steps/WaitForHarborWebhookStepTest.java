@@ -444,6 +444,40 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
+    public void globalTimeoutAndPollIntervalDefaultsApplyWhenStepOmitsThem() throws Exception {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setTimeout("1s");
+        config.setPollInterval("200ms");
+        config.save();
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Low")));
+
+        // The script passes no timeout/pollInterval, so the global defaults must take effect.
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, null, null, null, null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatusSuccess(run);
+        jenkins.assertLogContains("scan completed. Severity is Low", run);
+        // Polling kicked in (two artifact lookups) and the 1s global timeout did not fire first.
+        assertTrue(server.getRequestCount() >= 2);
+    }
+
+    @Test
+    public void stepTimeoutOverridesGlobalDefault() throws Exception {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setTimeout("1h");
+        config.save();
+
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+
+        // Step timeout of 1s must win over the 1h global default.
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "1s", null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Timed out waiting for Harbor scan result", run);
+    }
+
+    @Test
     public void severityPrecedenceStepThenServerThenGlobal() throws Exception {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         config.setSeverity(Severity.Low);

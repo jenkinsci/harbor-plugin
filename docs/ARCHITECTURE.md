@@ -3,6 +3,9 @@
 The Harbor Plugin follows the standard Jenkins plugin model with explicit internal layers so that
 Harbor transport, policy, and reporting logic can be tested without starting a Pipeline.
 
+The end-to-end flow is diagrammed in [`workflow.svg`](workflow.svg) (editable Excalidraw source:
+[`workflow.excalidraw`](workflow.excalidraw)).
+
 ## Layers
 
 ```

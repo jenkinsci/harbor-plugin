@@ -11,6 +11,12 @@ vulnerability scanning. It waits for Harbor to finish scanning a pushed containe
 an acceptable severity threshold, fails (or continues) the build, and records a structured scan
 report on the build.
 
+![Plugin workflow](docs/workflow.svg)
+
+*The workflow above: the Pipeline pushes an image, the plugin resolves the image reference and
+threshold, waits for the Harbor scan via webhook/polling/timeout, applies the severity policy, and
+records the console summary and scan report. Editable source: [`docs/workflow.excalidraw`](docs/workflow.excalidraw).*
+
 ## Features
 
 - Wait for Harbor scan results through a Harbor project webhook, a cached scan result, or a

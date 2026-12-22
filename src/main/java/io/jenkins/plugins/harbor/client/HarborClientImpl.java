@@ -47,6 +47,7 @@ public class HarborClientImpl implements HarborClient {
             "/projects/{project_name}/repositories/{repository_name}/artifacts";
     private static final String API_GET_ARTIFACT_PATH =
             "/projects/{project_name}/repositories/{repository_name}/artifacts/{reference}";
+    private static final String API_GET_PROJECT_PATH = "/projects/{project_name}";
     private static final String API_GET_VULNERABILITY_ADDITION_PATH =
             "/projects/{project_name}/repositories/{repository_name}/artifacts/{reference}/additions/vulnerabilities";
     private final String baseUrl;
@@ -214,6 +215,23 @@ public class HarborClientImpl implements HarborClient {
                         .set("reference", reference),
                 extraParams);
         return JsonParser.toJava(httpGet(apiUrl), Artifact.class);
+    }
+
+    @Override
+    public Boolean getProjectAutoScan(String projectName) throws IOException {
+        HttpUrl apiUrl = HttpUrl.parse(UriTemplate.fromTemplate(baseUrl + API_GET_PROJECT_PATH)
+                .set("project_name", projectName)
+                .expand());
+        if (apiUrl == null) {
+            throw new HarborException("The apiUrl is null in getProjectAutoScan method");
+        }
+        Map<String, Object> project = JsonParser.toJava(httpGet(apiUrl), new TypeReference<Map<String, Object>>() {});
+        Object metadata = project == null ? null : project.get("metadata");
+        if (!(metadata instanceof Map)) {
+            return null;
+        }
+        Object autoScan = ((Map<?, ?>) metadata).get("auto_scan");
+        return autoScan == null ? null : Boolean.valueOf(String.valueOf(autoScan));
     }
 
     /**

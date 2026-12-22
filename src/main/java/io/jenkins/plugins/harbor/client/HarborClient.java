@@ -58,4 +58,18 @@ public interface HarborClient {
     Artifact getArtifact(
             String projectName, String repositoryName, String reference, @Nullable Map<String, String> extraParams)
             throws IOException;
+
+    /**
+     * Get the project's auto scan setting from its metadata.
+     * <p>
+     * Best-effort diagnostics helper: returns {@code null} when the metadata does not contain an
+     * {@code auto_scan} entry.
+     *
+     * @param projectName The project name of Harbor
+     * @return {@code true}/{@code false} when the project metadata defines {@code auto_scan},
+     *     otherwise {@code null}
+     * @throws IOException The HTTP request failed
+     */
+    @Nullable
+    Boolean getProjectAutoScan(String projectName) throws IOException;
 }

@@ -424,6 +424,26 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
+    public void missingScanOverviewLogsActionableDiagnostics() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody("{\"id\":1,\"digest\":\"" + DIGEST + "\"}")
+                .addHeader("Content-Type", "application/json"));
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody("{\"project_id\":1,\"name\":\"library\",\"metadata\":{\"auto_scan\":\"false\"}}")
+                .addHeader("Content-Type", "application/json"));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "1s", null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        // The artifact exists but was never scanned; the log must say so and point at the fix.
+        jenkins.assertLogContains("Automatic image scanning is DISABLED", run);
+        jenkins.assertLogContains("/api/v2.0/projects/library/repositories/ubuntu/artifacts/", run);
+        jenkins.assertLogContains("re-pushing the same digest and tag does not", run);
+    }
+
+    @Test
     public void severityPrecedenceStepThenServerThenGlobal() throws Exception {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         config.setSeverity(Severity.Low);

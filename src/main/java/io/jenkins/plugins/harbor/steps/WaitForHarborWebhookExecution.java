@@ -35,6 +35,7 @@ import io.jenkins.plugins.harbor.service.ScanDecisionAggregator;
 import io.jenkins.plugins.harbor.service.ScanOverviewResolver;
 import io.jenkins.plugins.harbor.service.ScanReportFactory;
 import io.jenkins.plugins.harbor.service.ScanReportRecorder;
+import io.jenkins.plugins.harbor.service.ScanSummaryFormatter;
 import io.jenkins.plugins.harbor.service.SeverityPolicy;
 import io.jenkins.plugins.harbor.service.TimeoutScheduler;
 import io.jenkins.plugins.harbor.service.WaitingPolicyResolver;
@@ -357,11 +358,9 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         ReportDecision decision = SeverityPolicy.decide(severity, effectiveThreshold, waitingPolicy.isAbortPipeline());
         HarborScanService.FindingResult findings = fetchFindings();
         ScanReport report = buildReport(outcome, findings, decision, risk, null);
+        writeLog("%s%n", ScanSummaryFormatter.consoleSummary(report));
         if (decision == ReportDecision.FAILED) {
-            complete(
-                    null,
-                    new AbortException("Pipeline aborted due to severity failure: " + severity.getSeverity()),
-                    report);
+            complete(null, new AbortException(ScanSummaryFormatter.failureMessage(report)), report);
         } else {
             complete(severity, null, report);
         }

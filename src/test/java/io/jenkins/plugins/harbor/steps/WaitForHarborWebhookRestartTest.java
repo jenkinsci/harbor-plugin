@@ -71,7 +71,7 @@ public class WaitForHarborWebhookRestartTest {
             assertEquals(HttpURLConnection.HTTP_OK, postWebhook(r, readFixture("webhook-scanning-completed.json")));
             WorkflowRun completed = waitForCompletion(job, 30_000);
             r.assertBuildStatus(Result.FAILURE, completed);
-            r.assertLogContains("Pipeline aborted due to severity failure: High", completed);
+            r.assertLogContains("Harbor scan failed the security policy", completed);
             HarborScanReportAction report = completed.getAction(HarborScanReportAction.class);
             assertNotNull(report);
             assertEquals(ReportDecision.FAILED.name(), report.getDecision());

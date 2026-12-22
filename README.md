@@ -179,13 +179,22 @@ supply `fullImageName` explicitly (the step will run `docker inspect` against it
 digest) or provide `imageDigest`. The build fails with a clear message if the image reference or
 digest cannot be resolved.
 
-A build that waits for a scan logs the step progress and final decision, for example:
+A build that waits for a scan logs the step progress, a console summary, and the final decision, for example:
 
 ```text
 Checking scan status of Harbor artifact 'harbor.example.com/beijing/alpine-test:1' on server 'Harbor Example'
 Using acceptable severity threshold 'Medium' (pipeline step)
 Harbor artifact 'harbor.example.com/beijing/alpine-test:1' scan completed. Severity is Critical
-Pipeline aborted due to severity failure: Critical
+----- Harbor Scan Summary -----
+Image:           harbor.example.com/beijing/alpine-test:1 (sha256:...)
+Scanner:         Trivy v0.76.2
+Overall severity: Critical
+Vulnerabilities:  12 total, 5 fixable - Critical: 3, High: 4, Medium: 5, Low: 0, Negligible: 0, Unknown: 0
+Threshold:        Medium (pipeline step)
+Result:           FAILED - pipeline aborted: vulnerabilities at or above the acceptable severity threshold
+Harbor:           https://harbor.example.com/harbor/projects/beijing/repositories/alpine-test
+-----------------------------
+Harbor scan failed the security policy for 'harbor.example.com/beijing/alpine-test:1': found 3 Critical, 4 High at or above the acceptable severity threshold - acceptable severity threshold: Medium (pipeline step). Fix the image vulnerabilities or adjust the acceptable severity threshold (pipeline step, Harbor server, or global configuration). Details: https://harbor.example.com/harbor/projects/beijing/repositories/alpine-test
 ```
 
 ## Webhook setup

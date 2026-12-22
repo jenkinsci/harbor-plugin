@@ -327,6 +327,8 @@ arguments, serialized configuration, and build action compatibility established 
 
 ### M7 — Resilient waiting and restart safety (P0/P1)
 
+Tracking PR: #50
+
 Goal: a lost webhook or transient Harbor hiccup must not fail a healthy pipeline, and paused steps
 must survive controller restarts.
 
@@ -352,6 +354,8 @@ restart; existing pipelines behave unchanged.
 
 ### M8 — Webhook policy hardening and event lifecycle (P1)
 
+Tracking PR: #51
+
 Goal: make webhook authentication fail-closed when operators opt in (or by default for new
 installations), bound all webhook state, and eliminate remaining lifecycle leaks.
 
@@ -376,6 +380,8 @@ path; tests cover each case.
 
 ### M9 — Transport bounds and ecosystem integration (P1/P2)
 
+Tracking PR: #52
+
 Goal: bound Harbor transport resource usage and validate/complete downstream report consumers.
 
 - [ ] Enforce a configurable maximum response size in `HarborClientImpl` (for example 10 MiB)
@@ -397,6 +403,8 @@ memory; SARIF is schema-validated; Checks/Warnings integration is either impleme
 or explicitly documented as out of scope.
 
 ### M10 — Platform modernization and architecture finish (P2)
+
+Tracking PR: #53
 
 Goal: finish the M2 refactor target, modernize the build platform, and make compatibility
 evidence continuous.

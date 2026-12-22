@@ -226,6 +226,8 @@ public class WaitForHarborWebhookStepTest {
         WorkflowRun run = runPipeline("High", true);
         jenkins.assertBuildStatusSuccess(run);
         jenkins.assertLogContains("scan completed. Severity is Low", run);
+        jenkins.assertLogContains("----- Harbor Scan Summary -----", run);
+        jenkins.assertLogContains("Result:           PASSED", run);
     }
 
     @Test
@@ -237,7 +239,9 @@ public class WaitForHarborWebhookStepTest {
 
         WorkflowRun run = runPipeline("High", true);
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
-        jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
+        jenkins.assertLogContains("----- Harbor Scan Summary -----", run);
+        jenkins.assertLogContains("Result:           FAILED", run);
     }
 
     @Test
@@ -275,7 +279,7 @@ public class WaitForHarborWebhookStepTest {
 
         WorkflowRun run = runFuture.get();
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
-        jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
     }
 
     @Test
@@ -298,7 +302,7 @@ public class WaitForHarborWebhookStepTest {
 
         WorkflowRun run = runPipeline("High", true);
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
-        jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
         // Exactly one Harbor API call: no pause/resume cycle, no second poll.
         assertEquals(1, server.getRequestCount());
     }
@@ -342,7 +346,7 @@ public class WaitForHarborWebhookStepTest {
 
         WorkflowRun run = runFuture.get(30, TimeUnit.SECONDS);
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
-        jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
         assertEquals(0, HarborWebHookAction.get().getListenerCount());
         HarborWebHookAction action = HarborWebHookAction.get();
         assertEquals(1, action.getAcceptedRequests());
@@ -431,7 +435,7 @@ public class WaitForHarborWebhookStepTest {
 
         WorkflowRun run = runPipeline("High", true);
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
-        jenkins.assertLogContains("Pipeline aborted due to severity failure: High", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
     }
 
     @Test
@@ -697,7 +701,7 @@ public class WaitForHarborWebhookStepTest {
         WorkflowRun run = runFuture.get(30, TimeUnit.SECONDS);
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
         jenkins.assertLogContains("scan completed. Severity is Critical", run);
-        jenkins.assertLogContains("Pipeline aborted due to severity failure: Critical", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
         assertEquals(0, HarborWebHookAction.get().getListenerCount());
         HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
         assertNotNull(action);

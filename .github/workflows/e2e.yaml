@@ -297,7 +297,7 @@ jobs:
             exit 1
           }
           [ "${failure_result}" = "FAILURE" ] || { echo "e2e: expected FAILURE, got ${failure_result}"; exit 1; }
-          grep -q "Pipeline aborted due to severity failure" <<<"${failure_console}" || {
+          grep -q "Harbor scan failed the security policy" <<<"${failure_console}" || {
             echo "e2e: expected the pipeline to abort on severity failure"
             exit 1
           }

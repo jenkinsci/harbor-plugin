@@ -8,7 +8,8 @@ Harbor transport, policy, and reporting logic can be tested without starting a P
 ```
 steps/          Pipeline boundary (CPS orchestration, pause/resume, timeout)
   -> service/   ImageResolver, HarborScanService, SeverityPolicy,
-                ScanOverviewResolver, WebhookRegistry, TimeoutScheduler,
+                ScanOverviewResolver, ScanDecisionAggregator, ScanReportFactory,
+                WebhookEventValidator, WebhookRegistry, TimeoutScheduler,
                 ScanReportRecorder, ScanReportJson, SarifReportWriter
        -> domain/  ExecutableImage, ScanOutcome, VulnerabilitySummary,
                    VulnerabilityFinding, ScanReport, ScanStatus, ReportDecision,
@@ -26,10 +27,10 @@ util/           JSON parsing, constants, duration parsing
 
 - `WaitForHarborWebhookStep` is the data-bound Pipeline step (`waitForHarborWebHook`) with Jelly
   configuration and inline help.
-- `WaitForHarborWebhookExecution` extends `StepExecution` and coordinates the lifecycle:
-  resolve the image, resolve the effective threshold, check Harbor, pause the CPS flow, register a
-  webhook listener, wait for the webhook or timeout, evaluate the scan, record the report, and
-  complete or abort the step context.
+- `WaitForHarborWebhookExecution` extends `StepExecution` and coordinates only the lifecycle:
+  resolve the image/threshold, check Harbor, pause the CPS flow, register/unregister the webhook
+  listener, wait for the webhook/poll/timeout, delegate aggregation and report construction to
+  pure services, record the report, and complete or abort the step context.
 
 ### `service`
 
@@ -42,6 +43,10 @@ Pure or nearly pure services that encapsulate behavior which used to live in the
 - `SeverityPolicy`: resolves threshold precedence and evaluates risk/decision semantics.
 - `ScanOverviewResolver`: selects a vulnerability report summary from `scan_overview` (v1.1,
   legacy v1.0, deterministic fallback) and maps it to the domain model.
+- `ScanDecisionAggregator`: selects the aggregate outcome across multi-resource webhook events
+  (failure precedence, highest severity success, pending).
+- `ScanReportFactory`: builds persisted `ScanReport` instances from domain inputs.
+- `WebhookEventValidator`: validates webhook payloads and image-digest matching for the step.
 - `WebhookRegistry`: thread-safe listener registration, de-duplication, and isolated dispatch.
 - `TimeoutScheduler`: shared daemon scheduler for wait timeouts.
 - `ScanReportRecorder`, `ScanReportJson`, `SarifReportWriter`: persist and serialize reports.

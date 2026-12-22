@@ -30,10 +30,13 @@ import io.jenkins.plugins.harbor.service.HarborScanService;
 import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
 import io.jenkins.plugins.harbor.service.ImageResolver;
 import io.jenkins.plugins.harbor.service.PollScheduler;
+import io.jenkins.plugins.harbor.service.ScanDecisionAggregator;
 import io.jenkins.plugins.harbor.service.ScanOverviewResolver;
+import io.jenkins.plugins.harbor.service.ScanReportFactory;
 import io.jenkins.plugins.harbor.service.ScanReportRecorder;
 import io.jenkins.plugins.harbor.service.SeverityPolicy;
 import io.jenkins.plugins.harbor.service.TimeoutScheduler;
+import io.jenkins.plugins.harbor.service.WebhookEventValidator;
 import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -324,21 +327,22 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             ReportDecision decision,
             boolean risk,
             String message) {
-        ScanReport.Builder builder = ScanReport.builder()
-                .server(serverName, serverBaseUrl)
-                .image(image)
-                .outcome(outcome)
-                .scanStatus(outcome == null ? ScanStatus.UNKNOWN : outcome.getScanStatus())
-                .startedAt(scanStartedAt)
-                .endedAt(System.currentTimeMillis())
-                .policy(effectiveThreshold, thresholdSource, waitForHarborWebhookStep.isAbortPipeline(), risk)
-                .decision(decision)
-                .harborArtifactUrl(HarborUrlBuilder.artifactUrl(serverBaseUrl, image))
-                .findings(
-                        findings == null ? Collections.emptyList() : findings.getFindings(),
-                        findings != null && findings.isTruncated())
-                .message(message);
-        return builder.build();
+        return ScanReportFactory.create(
+                serverName,
+                serverBaseUrl,
+                image,
+                outcome,
+                outcome == null ? ScanStatus.UNKNOWN : outcome.getScanStatus(),
+                scanStartedAt,
+                System.currentTimeMillis(),
+                effectiveThreshold,
+                thresholdSource,
+                waitForHarborWebhookStep.isAbortPipeline(),
+                risk,
+                decision,
+                HarborUrlBuilder.artifactUrl(serverBaseUrl, image),
+                findings,
+                message);
     }
 
     private void complete(Object successValue, Throwable failure, ScanReport report) {
@@ -427,47 +431,12 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             outcomes.add(ScanOverviewResolver.toOutcome(summary));
         }
 
-        for (ScanOutcome outcome : outcomes) {
-            if (outcome.getScanStatus().isFailure()) {
-                return evaluateOutcome(outcome);
-            }
-        }
-        ScanOutcome aggregate = null;
-        for (ScanOutcome outcome : outcomes) {
-            if (outcome.getScanStatus() == ScanStatus.SUCCESS) {
-                if (aggregate == null || severityRank(outcome.getSeverity()) > severityRank(aggregate.getSeverity())) {
-                    aggregate = outcome;
-                }
-            }
-        }
-        if (aggregate == null) {
+        ScanOutcome selected = ScanDecisionAggregator.select(outcomes);
+        if (selected == null) {
             // Still pending: keep the listener and timeout in place without ending the pause.
             return false;
         }
-        return evaluateOutcome(aggregate);
-    }
-
-    private static int severityRank(Severity severity) {
-        if (severity == null) {
-            return Integer.MAX_VALUE;
-        }
-        switch (severity) {
-            case Critical:
-                return 6;
-            case High:
-                return 5;
-            case Medium:
-                return 4;
-            case Low:
-                return 3;
-            case Negligible:
-                return 2;
-            case Unknown:
-                return 1;
-            case None:
-            default:
-                return 0;
-        }
+        return evaluateOutcome(selected);
     }
 
     private void registerListener() {
@@ -478,21 +447,13 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     }
 
     private boolean validateWebhook(HarborWebhookEvent harborWebhookEvent) {
-        if (harborWebhookEvent == null
-                || harborWebhookEvent.getWebhookEventPayload() == null
-                || harborWebhookEvent.getWebhookEventPayload().getType() != EventType.SCANNING_COMPLETED) {
+        String error = WebhookEventValidator.validationError(
+                harborWebhookEvent, image == null ? null : image.getImageDigest());
+        if (error != null) {
+            logger.fine("Rejected invalid Harbor webhook event: " + error);
             return false;
         }
-        try {
-            HarborWebhookEvent.validate(harborWebhookEvent.getWebhookEventPayload());
-        } catch (IllegalArgumentException e) {
-            logger.fine("Rejected invalid Harbor webhook event: " + e.getMessage());
-            return false;
-        }
-        return image != null
-                && !harborWebhookEvent
-                        .getResourcesForDigest(image.getImageDigest())
-                        .isEmpty();
+        return true;
     }
 
     private void scheduleTimeout() {

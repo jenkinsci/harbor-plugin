@@ -2,10 +2,10 @@
 
 ## Prerequisites
 
-- JDK 17.
+- JDK 17 or 21 (the Maven Enforcer rule fails fast below JDK 17).
 - Maven 3.x (the Maven wrapper is not bundled; use a system Maven).
 - Network access to `repo.jenkins-ci.org` for the Jenkins plugin parent POM, BOM, and dependencies.
-- Docker (optional, only for the manual E2E workflow or a local Harbor).
+- Docker (optional, only for the E2E workflow or a local Harbor).
 
 ## Build and run Jenkins locally
 
@@ -67,8 +67,8 @@ cp harbor.yml.tmpl harbor.yml
 ./install.sh --with-trivy
 ```
 
-The manual E2E workflow (`.github/workflows/e2e.yaml`) automates this setup, including Docker
-network/DNS wiring, webhook policy creation, and report assertions. See
+The E2E workflow (`.github/workflows/e2e.yaml`, manual or weekly scheduled) automates this
+setup, including Docker network/DNS wiring, webhook policy creation, and report assertions. See
 [docs/TESTING.md](TESTING.md#e2e-workflow).
 
 ## Releasing

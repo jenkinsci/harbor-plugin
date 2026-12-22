@@ -197,16 +197,6 @@ e2e-reset: ## Destroy Harbor volumes and the e2e JENKINS_HOME
 	@echo "Run 'make e2e-setup' after restarting Harbor"
 
 .PHONY: clean-env
-clean-env: ## Remove e2e containers, images, and the e2e network (keeps all data)
+clean-env: ## Remove e2e containers and the e2e network (keeps all data)
 	@-$(MAKE) jenkins-stop
 	@-docker network rm $(E2E_NETWORK) >/dev/null 2>&1 || true
-	@-docker rmi $(JENKINS_IMAGE) >/dev/null 2>&1 || true
-
-.PHONY: clean
-clean: ## Remove Maven build output (target/)
-	mvn -B -ntp clean
-
-.PHONY: distclean
-distclean: clean-env clean harbor-destroy ## Full reset: containers, images, network, Harbor volumes, and build output
-	@-rm -rf "$(JENKINS_HOME_DIR)"
-	@echo "Kept the downloaded Harbor installer under $(HARBOR_HOME); run 'make e2e-reset' afterwards to rebuild the environment."

@@ -10,8 +10,11 @@ import java.util.regex.Pattern;
  */
 public final class DurationParser {
     public static final String DEFAULT_TIMEOUT = "1h";
+    public static final String DEFAULT_POLL_INTERVAL = "30s";
+    public static final long DEFAULT_POLL_INTERVAL_MILLIS = 30_000L;
     private static final Pattern PART = Pattern.compile("(\\d+)\\s*(ms|s|m|h|d)");
     private static final Pattern BARE_NUMBER = Pattern.compile("\\d+");
+    private static final Pattern ZERO_DURATION = Pattern.compile("0+\\s*(ms|s|m|h|d)?");
 
     private DurationParser() {}
 
@@ -70,5 +73,23 @@ public final class DurationParser {
     public static long parseMillisOrDefault(String value) {
         String effective = value == null || value.trim().isEmpty() ? DEFAULT_TIMEOUT : value;
         return parse(effective).toMillis();
+    }
+
+    /**
+     * Parses a poll interval. Unlike {@link #parse(String)}, an empty value or an explicit zero
+     * (for example {@code 0}, {@code 0s}) disables polling and returns {@code 0}.
+     */
+    public static long parsePollIntervalMillis(String value) {
+        if (value == null) {
+            return DEFAULT_POLL_INTERVAL_MILLIS;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return 0L;
+        }
+        if (ZERO_DURATION.matcher(trimmed.toLowerCase()).matches()) {
+            return 0L;
+        }
+        return parse(trimmed).toMillis();
     }
 }

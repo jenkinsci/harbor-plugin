@@ -25,9 +25,11 @@ import io.jenkins.plugins.harbor.domain.ScanOutcome;
 import io.jenkins.plugins.harbor.domain.ScanReport;
 import io.jenkins.plugins.harbor.domain.ScanStatus;
 import io.jenkins.plugins.harbor.domain.ThresholdSource;
+import io.jenkins.plugins.harbor.service.HarborApiRetry;
 import io.jenkins.plugins.harbor.service.HarborScanService;
 import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
 import io.jenkins.plugins.harbor.service.ImageResolver;
+import io.jenkins.plugins.harbor.service.PollScheduler;
 import io.jenkins.plugins.harbor.service.ScanOverviewResolver;
 import io.jenkins.plugins.harbor.service.ScanReportRecorder;
 import io.jenkins.plugins.harbor.service.SeverityPolicy;
@@ -63,11 +65,13 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     private ThresholdSource thresholdSource;
     private long scanStartedAt;
     private long deadlineEpochMillis;
+    private long pollIntervalMillis;
     private boolean completed;
     private boolean paused;
     private boolean waiting;
     private boolean vulnerabilityAdditionAvailable;
     private transient ScheduledFuture<?> timeoutFuture;
+    private transient ScheduledFuture<?> pollFuture;
 
     public WaitForHarborWebhookExecution(StepContext context, WaitForHarborWebhookStep waitForHarborWebhookStep) {
         super(context);
@@ -123,9 +127,15 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             if (completed) {
                 return true;
             }
+            writeLog(
+                    "Waiting for Harbor scan result for '%s' (timeout %s, poll interval %s)%n",
+                    image.getImageName(),
+                    waitForHarborWebhookStep.getTimeout(),
+                    pollIntervalMillis > 0 ? waitForHarborWebhookStep.getPollInterval() : "disabled");
             requireContext(FlowNode.class).addAction(new PauseAction("Harbor Scanner analysis"));
             paused = true;
             waiting = true;
+            schedulePoll();
             return false;
         }
     }
@@ -134,7 +144,13 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         Run<?, ?> run = requireContext(Run.class);
         Launcher launcher = requireContext(Launcher.class);
         EnvVars env = requireContext(EnvVars.class);
-        image = new ImageResolver().resolve(waitForHarborWebhookStep.getFullImageName(), run, launcher, env);
+        image = new ImageResolver()
+                .resolve(
+                        waitForHarborWebhookStep.getFullImageName(),
+                        waitForHarborWebhookStep.getImageDigest(),
+                        run,
+                        launcher,
+                        env);
 
         HarborServer server =
                 HarborPluginGlobalConfiguration.getHarborServerByName(waitForHarborWebhookStep.getServer());
@@ -150,6 +166,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         scanStartedAt = System.currentTimeMillis();
         deadlineEpochMillis =
                 scanStartedAt + DurationParser.parseMillisOrDefault(waitForHarborWebhookStep.getTimeout());
+        pollIntervalMillis = DurationParser.parsePollIntervalMillis(waitForHarborWebhookStep.getPollInterval());
 
         writeLog(
                 "Using acceptable severity threshold '%s' (%s)%n",
@@ -173,10 +190,13 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         StandardUsernamePasswordCredentials credentials = getCredentials();
         ScanOutcome outcome;
         try {
-            outcome = new HarborScanService().fetchScanOutcome(server, credentials, image);
+            outcome = fetchScanOutcomeWithRetry(server, credentials);
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
+            }
+            if (isCompleted()) {
+                return true;
             }
             String message = "Failed to query Harbor scan status for '" + image.getImageName() + "': " + describe(e);
             complete(
@@ -190,6 +210,9 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                             message));
             return true;
         }
+        if (isCompleted()) {
+            return true;
+        }
         if (outcome == null) {
             writeLog(
                     "The Artifact api cannot get scan overview, Please check whether you have enabled image scanning.%n");
@@ -197,6 +220,43 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         }
         vulnerabilityAdditionAvailable = outcome.isVulnerabilityAdditionAvailable();
         return evaluateOutcome(outcome);
+    }
+
+    private ScanOutcome fetchScanOutcomeWithRetry(HarborServer server, StandardUsernamePasswordCredentials credentials)
+            throws Exception {
+        Exception lastFailure = null;
+        for (int attempt = 1; attempt <= HarborApiRetry.DEFAULT_MAX_ATTEMPTS; attempt++) {
+            if (isCompleted()) {
+                return null;
+            }
+            try {
+                return new HarborScanService().fetchScanOutcome(server, credentials, image);
+            } catch (Exception e) {
+                if (e instanceof InterruptedException) {
+                    throw e;
+                }
+                lastFailure = e;
+                if (!HarborApiRetry.isRetryable(e) || attempt >= HarborApiRetry.DEFAULT_MAX_ATTEMPTS || isCompleted()) {
+                    throw e;
+                }
+                long remaining = deadlineEpochMillis - System.currentTimeMillis();
+                if (remaining <= 0) {
+                    throw e;
+                }
+                long delay = Math.min(
+                        HarborApiRetry.delayMillis(attempt, HarborApiRetry.DEFAULT_BASE_DELAY_MILLIS), remaining);
+                writeLog(
+                        "Transient Harbor API failure for '%s' (%s); retrying in %dms (attempt %d/%d)%n",
+                        image.getImageName(), describe(e), delay, attempt + 1, HarborApiRetry.DEFAULT_MAX_ATTEMPTS);
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+        }
+        throw lastFailure == null ? new HarborException("Harbor API request failed") : lastFailure;
     }
 
     private boolean evaluateOutcome(ScanOutcome outcome) {
@@ -290,6 +350,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             waiting = false;
         }
         cancelTimeout();
+        cancelPoll();
         HarborWebHookAction action = HarborWebHookAction.get();
         if (action != null) {
             action.removeListener(this);
@@ -455,6 +516,56 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         }
     }
 
+    private void schedulePoll() {
+        cancelPoll();
+        if (pollIntervalMillis <= 0 || isCompleted()) {
+            return;
+        }
+        synchronized (this) {
+            if (completed || !waiting) {
+                return;
+            }
+        }
+        pollFuture = PollScheduler.schedule(this::onPoll, pollIntervalMillis);
+    }
+
+    private void cancelPoll() {
+        ScheduledFuture<?> future = pollFuture;
+        if (future != null) {
+            future.cancel(false);
+            pollFuture = null;
+        }
+    }
+
+    private void onPoll() {
+        if (isCompleted()) {
+            return;
+        }
+        synchronized (this) {
+            if (completed || !waiting) {
+                return;
+            }
+        }
+        boolean done;
+        try {
+            done = checkScanStatus();
+        } catch (RuntimeException e) {
+            logger.log(
+                    Level.FINE,
+                    "Harbor scan poll failed for " + (image == null ? "<unknown>" : image.getImageName()),
+                    e);
+            done = false;
+        }
+        if (done || isCompleted()) {
+            return;
+        }
+        synchronized (this) {
+            if (!completed && waiting) {
+                schedulePoll();
+            }
+        }
+    }
+
     private void onTimeout() {
         if (isCompleted()) {
             return;
@@ -508,6 +619,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     @Override
     public void stop(@NonNull Throwable cause) throws Exception {
         cancelTimeout();
+        cancelPoll();
         endPauseIfNeeded();
         HarborWebHookAction action = HarborWebHookAction.get();
         if (action != null) {
@@ -518,9 +630,13 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
 
     @Override
     public void onResume() {
-        registerListener();
-        scheduleTimeout();
         try {
+            if (isCompleted()) {
+                super.onResume();
+                return;
+            }
+            registerListener();
+            scheduleTimeout();
             boolean resumeNeeded;
             synchronized (this) {
                 resumeNeeded = !completed;
@@ -531,13 +647,16 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             }
             if (resumeNeeded && !checkScanStatus() && !isCompleted()) {
                 synchronized (this) {
-                    if (!completed) {
+                    if (!completed && image != null) {
                         HarborWebhookEvent cached =
                                 HarborWebHookAction.get().getWebhookEventForDigest(image.getImageDigest());
                         if (cached != null) {
                             handleWebhookEventLocked(cached);
                         }
                     }
+                }
+                if (!isCompleted()) {
+                    schedulePoll();
                 }
             }
             super.onResume();

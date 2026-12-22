@@ -27,6 +27,19 @@ class DurationParserTest {
     }
 
     @Test
+    void pollIntervalAllowsDisablingWithZeroOrEmpty() {
+        assertEquals(DurationParser.DEFAULT_POLL_INTERVAL_MILLIS, DurationParser.parsePollIntervalMillis(null));
+        assertEquals(30_000L, DurationParser.parsePollIntervalMillis("30s"));
+        assertEquals(250L, DurationParser.parsePollIntervalMillis("250ms"));
+        assertEquals(0L, DurationParser.parsePollIntervalMillis(""));
+        assertEquals(0L, DurationParser.parsePollIntervalMillis("  "));
+        assertEquals(0L, DurationParser.parsePollIntervalMillis("0"));
+        assertEquals(0L, DurationParser.parsePollIntervalMillis("0s"));
+        assertEquals(0L, DurationParser.parsePollIntervalMillis("0ms"));
+        assertThrows(IllegalArgumentException.class, () -> DurationParser.parsePollIntervalMillis("nope"));
+    }
+
+    @Test
     void rejectsInvalidValues() {
         assertThrows(IllegalArgumentException.class, () -> DurationParser.parse(null));
         assertThrows(IllegalArgumentException.class, () -> DurationParser.parse(""));

@@ -9,7 +9,8 @@ to `JenkinsRule` pipelines. A separate manual E2E workflow exercises real Harbor
 | --- | --- | --- | --- |
 | Pure unit tests | `src/test/java/io/jenkins/plugins/harbor/**` (non-`JenkinsRule` tests) | Severity policy, duration parsing, image parsing/resolution, scan overview MIME selection, report JSON/SARIF, webhook authentication/validation, contract fixtures | JDK 17 + Maven |
 | HTTP client tests | `src/test/java/io/jenkins/plugins/harbor/client/HarborClientImplTest.java` | Harbor request shape, Basic Auth, headers, `addition_links`, vulnerability additions endpoint with v1.1 and legacy v1.0 payloads, error responses | `MockWebServer` + `JenkinsRule` (proxy selector reads Jenkins proxy config) |
-| Pipeline tests | `src/test/java/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookStepTest.java` | Real pipelines in an in-process Jenkins: threshold pass/fail/continue, severity precedence, timeout, webhook pause/resume, forged/missing-secret rejection, malformed payloads, multi-resource aggregation, listener cleanup, report action and JSON/SARIF/UI endpoints | `workflow-*` test dependencies + `JenkinsRule` |
+| Pipeline tests | `src/test/java/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookStepTest.java` | Real pipelines in an in-process Jenkins: threshold pass/fail/continue, severity precedence, timeout, polling fallback/disable, transient API retry, forged/missing-secret rejection, malformed payloads, multi-resource aggregation, listener cleanup, report action and JSON/SARIF/UI endpoints | `workflow-*` test dependencies + `JenkinsRule` |
+| Restart tests | `src/test/java/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookRestartTest.java` | Paused execution survives a controller restart: CPS serialization, webhook resume, timeout reconstruction | `RestartableJenkinsRule` |
 | Contract fixtures | `src/test/resources/io/jenkins/plugins/harbor/contracts/` and `WebhookPayloadParsingTest` | Versioned Harbor API and webhook payload shapes (v1.1, legacy v1.0, multi-resource) | none |
 | End-to-end | `.github/workflows/e2e.yaml`, `src/test/pipeline/` | Real Harbor + Jenkins + Docker pipeline + Trivy + webhook secret + failure/success paths + report assertions | Docker, network, ~15–25 min per Harbor version |
 
@@ -49,6 +50,9 @@ runs reuse it.
 - `service/ContractFixturesTest`: parses every fixture under `src/test/resources/.../contracts/`.
 - `client/HarborClientImplTest`: `MockWebServer` request/response contract.
 - `steps/WaitForHarborWebhookStepTest`: in-process pipeline behavior and build actions.
+- `service/HarborApiRetryTest`: retry classification (429/5xx/IO vs. 4xx/malformed JSON) and
+  bounded exponential backoff.
+- `steps/WaitForHarborWebhookRestartTest`: paused step behavior across a controller restart.
 
 ## Adding tests
 

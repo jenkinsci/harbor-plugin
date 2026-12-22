@@ -84,14 +84,19 @@ compatibility.
 1. `WaitForHarborWebhookExecution.start()` registers the webhook listener before querying Harbor so
    events that arrive during the API call are not lost.
 2. `initialize()` resolves the image, server record, effective threshold, deadline, and badge link.
-3. `checkScanStatus()` calls `HarborScanService.fetchScanOutcome()`:
+3. `checkScanStatus()` calls `HarborScanService.fetchScanOutcome()`, retrying transient Harbor
+   failures (HTTP 429/5xx and IO/timeouts) with bounded backoff within the overall deadline:
    - success with a `SUCCESS`/failure scan status completes immediately;
    - pending/running scan status pauses the CPS flow (`PauseAction`) and waits;
    - a missing scan overview waits for a webhook and times out after the configured duration.
 4. If a scan result is already cached for the image digest, it is consumed immediately instead of
    pausing.
-5. Timeout is scheduled through `TimeoutScheduler`; on timeout the step records a `TIMED_OUT`
-   report, removes the listener, ends the pause, and fails with an `AbortException`.
+5. While paused, `PollScheduler` re-runs `checkScanStatus()` every `pollInterval` (default `30s`)
+   as a fallback for lost webhooks; `0`/empty disables polling. Webhook delivery completes the
+   step first and cancels polling.
+6. Timeout is scheduled through `TimeoutScheduler` (separate from `PollScheduler` so blocking
+   polls cannot delay timeouts); on timeout the step records a `TIMED_OUT` report, removes the
+   listener, cancels polling, ends the pause, and fails with an `AbortException`.
 
 ### Webhook delivery
 
@@ -109,9 +114,11 @@ compatibility.
 
 ### Build resume
 
-`onResume()` re-registers the listener (idempotent), re-schedules the timeout if needed, re-checks
-Harbor, and falls back to the cached webhook event. Completed executions are guarded by a
-`completed` flag so callbacks are delivered at most once.
+`onResume()` re-registers the listener (idempotent) only when the execution is not completed,
+re-schedules the timeout and polling from the persisted deadline/interval, re-checks Harbor, and
+falls back to the cached webhook event. Completed executions are guarded by a `completed` flag so
+callbacks are delivered at most once; `RestartableJenkinsRule` tests cover paused execution across
+controller restarts.
 
 ## CPS and serialization constraints
 
@@ -119,7 +126,8 @@ Harbor, and falls back to the cached webhook event. Completed executions are gua
   fields hold only `Serializable` step data, the domain `ExecutableImage`, strings, enums, epoch
   timestamps, and booleans. Never add `HarborClientImpl`, `OkHttpClient`, credentials, listeners,
   or other runtime objects to non-transient fields.
-- `timeoutFuture` is transient and reconstructed in `onResume()` from `deadlineEpochMillis`.
+- `timeoutFuture` and `pollFuture` are transient and reconstructed in `onResume()` from
+  `deadlineEpochMillis` and `pollIntervalMillis`.
 - `HarborScanReportAction` persists only the immutable `ScanReport` domain model and primitive/
   collection fields; keep it XStream-safe (no Jackson annotations or HTTP objects).
 - The webhook registry lives on the singleton `HarborWebHookAction` extension and is not

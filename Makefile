@@ -87,17 +87,41 @@ harbor-install: ## Download and install the pinned offline Harbor with Trivy
 	cd "$(HARBOR_HOME)" && ./install.sh --with-trivy
 	@echo "Harbor installed: $(HARBOR_URL)"
 
+# The Harbor compose project may live on the host ($(HARBOR_HOME)) or inside the
+# Docker VM (e.g. colima, where install.sh ran as root under /root/harbor).
+# When the host directory has no readable compose file but a "harbor" compose
+# project exists (running containers, or files inside the VM), drive it from
+# wherever the compose file actually lives instead of failing with "no
+# configuration file provided". HARBOR_COMPOSE_FILE may be overridden to point
+# at a compose file in another location.
+HARBOR_COMPOSE_FILE ?= $(HARBOR_HOME)/docker-compose.yml
+ifeq ($(shell test -r $(HARBOR_COMPOSE_FILE) && echo yes),yes)
+HARBOR_COMPOSE := docker compose -f $(HARBOR_COMPOSE_FILE) --project-directory $(dir $(HARBOR_COMPOSE_FILE))
+else
+# Prefer the path recorded on a running container; otherwise probe well-known
+# locations inside the VM (colima root user keeps the installer under /root/harbor).
+HARBOR_VM_COMPOSE_FILE := $(shell docker inspect harbor-core --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null)
+ifeq ($(HARBOR_VM_COMPOSE_FILE),)
+HARBOR_VM_COMPOSE_FILE := $(shell colima ssh -- sudo test -r /root/harbor/docker-compose.yml 2>/dev/null && echo /root/harbor/docker-compose.yml)
+endif
+ifneq ($(HARBOR_VM_COMPOSE_FILE),)
+HARBOR_COMPOSE := colima ssh -- sudo docker compose -f $(HARBOR_VM_COMPOSE_FILE) --project-directory $(dir $(HARBOR_VM_COMPOSE_FILE))
+else
+HARBOR_COMPOSE := docker compose -f $(HARBOR_COMPOSE_FILE) --project-directory $(dir $(HARBOR_COMPOSE_FILE))
+endif
+endif
+
 .PHONY: harbor-start
 harbor-start: ## Start the local Harbor stack
-	cd "$(HARBOR_HOME)" && docker compose up -d
+	$(HARBOR_COMPOSE) up -d
 
 .PHONY: harbor-stop
 harbor-stop: ## Stop the local Harbor stack (keeps volumes)
-	cd "$(HARBOR_HOME)" && docker compose stop
+	$(HARBOR_COMPOSE) stop
 
 .PHONY: harbor-destroy
 harbor-destroy: ## Stop Harbor and remove its volumes (projects and credentials)
-	cd "$(HARBOR_HOME)" && docker compose down -v --remove-orphans
+	$(HARBOR_COMPOSE) down -v --remove-orphans
 
 .PHONY: harbor-logs
 harbor-logs: ## Tail Harbor core and jobservice logs

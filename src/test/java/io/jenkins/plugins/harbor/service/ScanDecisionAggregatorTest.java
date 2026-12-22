@@ -1,0 +1,63 @@
+package io.jenkins.plugins.harbor.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import io.jenkins.plugins.harbor.client.models.Severity;
+import io.jenkins.plugins.harbor.domain.ScanOutcome;
+import io.jenkins.plugins.harbor.domain.ScanStatus;
+import java.util.Arrays;
+import java.util.Collections;
+import org.junit.jupiter.api.Test;
+
+class ScanDecisionAggregatorTest {
+
+    private static ScanOutcome outcome(ScanStatus status, Severity severity) {
+        return new ScanOutcome(status, severity, null, null, null, null, null, 0, null, null);
+    }
+
+    @Test
+    void selectsHighestSeveritySuccessOutcome() {
+        ScanOutcome low = outcome(ScanStatus.SUCCESS, Severity.Low);
+        ScanOutcome critical = outcome(ScanStatus.SUCCESS, Severity.Critical);
+        ScanOutcome high = outcome(ScanStatus.SUCCESS, Severity.High);
+        assertEquals(critical, ScanDecisionAggregator.select(Arrays.asList(low, critical, high)));
+        assertEquals(critical, ScanDecisionAggregator.select(Arrays.asList(high, critical)));
+    }
+
+    @Test
+    void failureTakesPrecedenceOverSuccess() {
+        ScanOutcome success = outcome(ScanStatus.SUCCESS, Severity.Critical);
+        ScanOutcome failure = outcome(ScanStatus.ERROR, Severity.Unknown);
+        assertEquals(failure, ScanDecisionAggregator.select(Arrays.asList(success, failure)));
+    }
+
+    @Test
+    void pendingOrEmptyOutcomesReturnNullSoCallerKeepsWaiting() {
+        assertNull(ScanDecisionAggregator.select(null));
+        assertNull(ScanDecisionAggregator.select(Collections.emptyList()));
+        assertNull(
+                ScanDecisionAggregator.select(Collections.singletonList(outcome(ScanStatus.RUNNING, Severity.None))));
+        assertNull(ScanDecisionAggregator.select(
+                Collections.singletonList(outcome(ScanStatus.PENDING, Severity.Unknown))));
+    }
+
+    @Test
+    void severityRankFollowsExplicitOrderWithNullFailsSafe() {
+        assertEquals(0, ScanDecisionAggregator.severityRank(Severity.None));
+        assertEquals(1, ScanDecisionAggregator.severityRank(Severity.Unknown));
+        assertEquals(2, ScanDecisionAggregator.severityRank(Severity.Negligible));
+        assertEquals(3, ScanDecisionAggregator.severityRank(Severity.Low));
+        assertEquals(4, ScanDecisionAggregator.severityRank(Severity.Medium));
+        assertEquals(5, ScanDecisionAggregator.severityRank(Severity.High));
+        assertEquals(6, ScanDecisionAggregator.severityRank(Severity.Critical));
+        assertEquals(Integer.MAX_VALUE, ScanDecisionAggregator.severityRank(null));
+    }
+
+    @Test
+    void nullSeveritySuccessWinsAndIsPreservedForFailSafeEvaluation() {
+        ScanOutcome nullSeverity = outcome(ScanStatus.SUCCESS, null);
+        ScanOutcome critical = outcome(ScanStatus.SUCCESS, Severity.Critical);
+        assertEquals(nullSeverity, ScanDecisionAggregator.select(Arrays.asList(critical, nullSeverity)));
+    }
+}

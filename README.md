@@ -2,7 +2,8 @@
 
 [![Jenkins Plugin](https://img.shields.io/jenkins/plugin/v/harbor?label=plugin%20version)](https://plugins.jenkins.io/harbor/)
 [![Jenkins Plugin Installs](https://img.shields.io/jenkins/plugin/i/harbor?color=blue)](https://plugins.jenkins.io/harbor/)
-[![Jenkins](https://img.shields.io/badge/Jenkins-2.479.3%2B-blue)](https://www.jenkins.io/)
+[![Build Status](https://ci.jenkins.io/job/Plugins/job/harbor-plugin/job/master/badge/icon)](https://ci.jenkins.io/job/Plugins/job/harbor-plugin/job/master/)
+[![Jenkins](https://img.shields.io/badge/Jenkins-2.541.3%2B-blue)](https://www.jenkins.io/)
 [![License](https://img.shields.io/github/license/jenkinsci/harbor-plugin)](LICENSE.md)
 
 The Harbor Plugin integrates Jenkins Pipelines with [Harbor](https://goharbor.io/) image
@@ -28,8 +29,8 @@ report on the build.
 
 ## Requirements
 
-- Jenkins **2.479.3 or later**.
-- Java 17 (required by the Jenkins baseline).
+- Jenkins **2.541.3 or later** (latest Java 17-compatible LTS line; newer Jenkins lines that require Java 21 are expected to work but require building with JDK 21).
+- Java 17 or 21 to build the plugin.
 - A Harbor **2.x** server reachable from the Jenkins controller, with Harbor's vulnerability
   scanner (for example Trivy) enabled for the project.
 - Jenkins Credentials Plugin and Plain Credentials Plugin (installed automatically as plugin
@@ -40,8 +41,8 @@ report on the build.
 Harbor 1.x is **not supported**. The plugin uses the Harbor `/api/v2.0` REST API and expects
 `scan_overview` to be returned when artifacts are requested with `with_scan_overview=true`.
 
-The following versions are verified by the manual E2E workflow
-(`.github/workflows/e2e.yaml`) on 2026-12-21, including webhook secret auth,
+The following versions are verified by the E2E workflow (`.github/workflows/e2e.yaml`,
+runnable manually or on the weekly schedule) on 2026-12-21, including webhook secret auth,
 failure/success paths, and JSON/SARIF report assertions.
 
 | Harbor version | Status | Notes |

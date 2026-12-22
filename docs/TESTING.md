@@ -1,7 +1,9 @@
 # Testing
 
 The test suite runs without Docker or a real Harbor instance and follows a pyramid from pure JUnit
-to `JenkinsRule` pipelines. A separate manual E2E workflow exercises real Harbor releases.
+to `JenkinsRule` pipelines. A separate E2E workflow (manual or weekly scheduled) exercises real
+Harbor releases. Run `mvn clean verify` with both JDK 17 and JDK 21 when changing the platform or
+dependencies.
 
 ## Test pyramid
 
@@ -50,6 +52,9 @@ runs reuse it.
   validation, multi-resource helper behavior.
 - `service/WebhookRateLimiterTest`: per-source fixed-window limiting and window reset.
 - `service/ContractFixturesTest`: parses every fixture under `src/test/resources/.../contracts/`.
+- `service/ScanDecisionAggregatorTest`, `service/ScanReportFactoryTest`,
+  `service/WebhookEventValidatorTest`: pure aggregation/report/validation logic extracted from the
+  CPS execution.
 - `client/HarborClientImplTest`: `MockWebServer` request/response contract, including bounded
   response reading for content-length and chunked oversized bodies.
 - `steps/WaitForHarborWebhookStepTest`: in-process pipeline behavior and build actions.
@@ -81,8 +86,9 @@ runs reuse it.
 
 ## E2E workflow
 
-`.github/workflows/e2e.yaml` is manual (`workflow_dispatch`) and runs a matrix of pinned Harbor
-releases (`v2.13.6`, `v2.14.6`, `v2.15.5`, `v2.16.0` at the time of writing). Each matrix job:
+`.github/workflows/e2e.yaml` runs via `workflow_dispatch` and on a weekly schedule (Monday
+03:00 UTC) over a matrix of pinned Harbor releases (`v2.13.6`, `v2.14.6`, `v2.15.5`, `v2.16.0`
+at the time of writing). Each matrix job:
 
 1. Builds the plugin (`mvn -B -ntp package -DskipTests`) and a Jenkins image containing the HPI
    (`src/test/pipeline/jenkins.Dockerfile`).
@@ -97,7 +103,8 @@ releases (`v2.13.6`, `v2.14.6`, `v2.15.5`, `v2.16.0` at the time of writing). Ea
    uploads them as workflow artifacts.
 
 Run it locally with `gh workflow run e2e.yaml` and inspect the uploaded artifacts and diagnostics
-step. The workflow is intentionally manual because each Harbor stack is heavy.
+step. The weekly schedule runs the same matrix because each Harbor stack is heavy; manual runs are
+still supported for changes to pipeline-facing behavior, the Harbor client, or before a release.
 
 ### Local pipeline validation
 

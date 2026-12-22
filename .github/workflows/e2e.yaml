@@ -8,14 +8,17 @@
 # - the below-threshold success path passes,
 # - the Harbor scan report JSON/SARIF endpoints are readable.
 #
-# Manual trigger only: the full Harbor stack is heavy (~15-25 min per matrix entry).
-# Run it when changing pipeline-facing behavior, the Harbor client, or before a release.
+# Manual or weekly scheduled run: the full Harbor stack is heavy (~15-25 min per matrix entry).
+# Run it when changing pipeline-facing behavior, the Harbor client, or before a release; the
+# weekly schedule keeps compatibility evidence current.
 # Add a new Harbor version by adding one entry to strategy.matrix below and to the
 # compatibility matrix in README.md after it has been verified.
 name: E2E
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'
 
 permissions:
   contents: read

@@ -456,7 +456,7 @@ Enforcer message; docs consistently state Java 21+ requirements.
 
 ### M12 — Enterprise governance (P1/P2)
 
-Tracking PR: TBD (feat/m12-enterprise-governance)
+Tracking PR: #61
 
 Goal: make the plugin manageable in governed enterprise environments: who may change Harbor
 server configuration, what changed and when, and reproducible configuration via configuration-as-code.

@@ -1,9 +1,9 @@
 package io.jenkins.plugins.harbor.steps;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
@@ -28,30 +28,30 @@ import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 /**
  * End-to-end pipeline tests that run a real Jenkins instance in-process (no Docker, no real Harbor):
  * the waitForHarborWebHook pipeline step talks to a MockWebServer standing in for the Harbor API,
  * and webhook events are delivered by posting to the plugin's harbor-webhook endpoint.
  */
+@WithJenkins
 public class WaitForHarborWebhookStepTest {
 
     private static final String DIGEST = "sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6";
     private static final String MIME_TYPE_V11 = "application/vnd.security.vulnerability.report; version=1.1";
 
-    @Rule
-    public JenkinsRule jenkins = new JenkinsRule();
-
+    private JenkinsRule jenkins;
     private MockWebServer server;
     private int jobCounter;
 
-    @Before
-    public void setUp() throws Exception {
+    @BeforeEach
+    public void setUp(JenkinsRule jenkins) throws Exception {
+        this.jenkins = jenkins;
         // The webhook event cache is static JVM-wide state; clear it so cached events from a
         // previous test never leak into the next one.
         io.jenkins.plugins.harbor.action.HarborWebHookAction.getEventCache().invalidateAll();
@@ -69,7 +69,7 @@ public class WaitForHarborWebhookStepTest {
                         CredentialsScope.GLOBAL, "harbor-creds", null, "harbor-admin", "Harbor12345"));
     }
 
-    @After
+    @AfterEach
     public void tearDown() throws IOException {
         server.shutdown();
     }
@@ -648,14 +648,14 @@ public class WaitForHarborWebhookStepTest {
                 ? new String(pageConnection.getInputStream().readAllBytes(), StandardCharsets.UTF_8)
                 : new String(pageConnection.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
         pageConnection.disconnect();
-        assertTrue("status=" + pageStatus + " contentType=" + pageContentType + " body=" + page, pageStatus == 200);
+        assertTrue(pageStatus == 200, "status=" + pageStatus + " contentType=" + pageContentType + " body=" + page);
         assertTrue(page.contains("Harbor Scan Report"));
         assertTrue(page.contains("CVE-2024-0001"));
         // the report page must be wrapped in the standard Jenkins layout, not
         // served as a bare HTML fragment
         assertTrue(
-                "missing layout wrapper, body=" + page.substring(0, Math.min(500, page.length())),
-                page.contains("id=\"jenkins\""));
+                page.contains("id=\"jenkins\""),
+                "missing layout wrapper, body=" + page.substring(0, Math.min(500, page.length())));
         assertTrue(page.contains("</html>"));
     }
 
@@ -773,7 +773,7 @@ public class WaitForHarborWebhookStepTest {
         WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
         jenkins.assertBuildStatusSuccess(run);
         String path = server.takeRequest().getPath();
-        assertTrue("path=" + path, path.contains(DIGEST.replace(":", "%3A")));
+        assertTrue(path.contains(DIGEST.replace(":", "%3A")), "path=" + path);
     }
 
     @Test
@@ -842,7 +842,7 @@ public class WaitForHarborWebhookStepTest {
                         WaitForHarborWebhookStepTest.class.getResourceAsStream("/io/jenkins/plugins/harbor/" + name);
                 java.util.Scanner scanner =
                         new java.util.Scanner(in, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
-            assertTrue("fixture not found: " + name, scanner.hasNext());
+            assertTrue(scanner.hasNext(), "fixture not found: " + name);
             return scanner.next();
         } catch (IOException e) {
             throw new IllegalStateException("Failed to read fixture " + name, e);

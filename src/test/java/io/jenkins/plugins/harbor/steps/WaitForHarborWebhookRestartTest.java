@@ -1,8 +1,8 @@
 package io.jenkins.plugins.harbor.steps;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
@@ -26,10 +26,10 @@ import okhttp3.mockwebserver.MockWebServer;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
-import org.junit.Rule;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.jvnet.hudson.test.JenkinsRule;
-import org.jvnet.hudson.test.RestartableJenkinsRule;
+import org.jvnet.hudson.test.junit.jupiter.JenkinsSessionExtension;
 
 /**
  * Verifies that a paused {@code waitForHarborWebHook} step survives a Jenkins controller restart.
@@ -38,13 +38,13 @@ public class WaitForHarborWebhookRestartTest {
     private static final String DIGEST = "sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6";
     private static final String MIME_TYPE_V11 = "application/vnd.security.vulnerability.report; version=1.1";
 
-    @Rule
-    public RestartableJenkinsRule story = new RestartableJenkinsRule();
+    @RegisterExtension
+    private final JenkinsSessionExtension story = new JenkinsSessionExtension();
 
     private MockWebServer server;
 
     @Test
-    public void pausedStepResumesViaWebhookAfterControllerRestart() {
+    public void pausedStepResumesViaWebhookAfterControllerRestart() throws Throwable {
         server = new MockWebServer();
         try {
             server.start();
@@ -67,7 +67,7 @@ public class WaitForHarborWebhookRestartTest {
             assertNotNull(job);
             WorkflowRun run = job.getLastBuild();
             assertNotNull(run);
-            assertTrue("build should still be paused after restart", run.isBuilding());
+            assertTrue(run.isBuilding(), "build should still be paused after restart");
             assertEquals(HttpURLConnection.HTTP_OK, postWebhook(r, readFixture("webhook-scanning-completed.json")));
             WorkflowRun completed = waitForCompletion(job, 30_000);
             r.assertBuildStatus(Result.FAILURE, completed);
@@ -81,7 +81,7 @@ public class WaitForHarborWebhookRestartTest {
     }
 
     @Test
-    public void pausedStepTimesOutAfterControllerRestart() {
+    public void pausedStepTimesOutAfterControllerRestart() throws Throwable {
         server = new MockWebServer();
         try {
             server.start();
@@ -186,7 +186,7 @@ public class WaitForHarborWebhookRestartTest {
         while (run.isBuilding() && System.currentTimeMillis() < deadline) {
             Thread.sleep(100);
         }
-        assertTrue("build did not complete in time", !run.isBuilding());
+        assertTrue(!run.isBuilding(), "build did not complete in time");
         return run;
     }
 
@@ -209,7 +209,7 @@ public class WaitForHarborWebhookRestartTest {
                         "/io/jenkins/plugins/harbor/" + name);
                 java.util.Scanner scanner =
                         new java.util.Scanner(in, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
-            assertTrue("fixture not found: " + name, scanner.hasNext());
+            assertTrue(scanner.hasNext(), "fixture not found: " + name);
             return scanner.next();
         } catch (IOException e) {
             throw new IllegalStateException("Failed to read fixture " + name, e);

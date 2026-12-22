@@ -16,13 +16,13 @@
     <f:entry title="${%Choose Severity}" field="severity">
         <f:select/>
     </f:entry>
-    <f:entry title="${%Timeout}" field="timeout">
-        <f:textbox placeholder="global default (1h)"/>
-    </f:entry>
-    <f:entry title="${%Poll Interval}" field="pollInterval">
-        <f:textbox placeholder="global default (30s)"/>
-    </f:entry>
     <f:advanced>
+        <f:entry title="${%Timeout}" field="timeout">
+            <f:textbox placeholder="global default (1h)"/>
+        </f:entry>
+        <f:entry title="${%Poll Interval}" field="pollInterval">
+            <f:textbox placeholder="global default (30s)"/>
+        </f:entry>
         <f:entry title="${%Abort Pipeline}" field="abortPipeline">
             <f:checkbox default="true"/>
         </f:entry>

@@ -5,8 +5,8 @@ been pruned to a summary table below; the full history lives in the git log, and
 architecture/test documentation is in `docs/` (`ARCHITECTURE.md`, `TESTING.md`, `DEVELOPMENT.md`).
 
 - **Status legend:** `[ ]` planned, `[~]` in progress, `[x]` done
-- **Implementation status:** M1–M11 implemented on `master`; M12 implemented and pending commit.
-  `mvn clean verify` green on JDK 21 with Spotless and SpotBugs clean.
+- **Implementation status:** M1–M12 implemented on `master`; M13 console scan summary implemented
+  pending merge. `mvn clean verify` green on JDK 21 with Spotless and SpotBugs clean.
 
 ## Completed milestones
 
@@ -23,7 +23,8 @@ architecture/test documentation is in `docs/` (`ARCHITECTURE.md`, `TESTING.md`, 
 | M9 | Response size bounds (10 MiB), SARIF schema validation in tests (#52) | `master` |
 | M10 | Execution class reduced to orchestration, JDK 21+ Enforcer rule, scheduled E2E, CI badge (#53) | `master` |
 | M11 | Java 21+ platform baseline: Jenkins 2.580.3 (BOM `7583.vcc321db_c34c1`), CI matrix JDK 21+25, E2E base image `lts-jdk21` | `master` (one item pending, below) |
-| M12 | Console scan summary block and human-readable threshold-failure message (`ScanSummaryFormatter`) | pending commit |
+| M12 | Enterprise governance: `ExtendHarborConfiguration` permission, bounded configuration change history, JCasC support (#61) | `master` |
+| M13 | Console scan summary block and human-readable threshold-failure message (`ScanSummaryFormatter`) | pending merge (#62) |
 
 ## Active work
 
@@ -31,6 +32,12 @@ architecture/test documentation is in `docs/` (`ARCHITECTURE.md`, `TESTING.md`, 
 
 - [ ] Verify the weekly E2E matrix run against the new baseline (Jenkins 2.580.3) and refresh the
       README compatibility matrix from that evidence.
+
+### M12 residual
+
+- [ ] Optional: export webhook diagnostics counters (accepted/rejected-by-reason/dispatched) via
+      the plugin's metrics surface if a low-overhead path exists; otherwise keep the FINE logging.
+      (Deferred: no low-overhead metrics surface exists; diagnostics stay in the build log.)
 
 ## Next-phase open questions
 
@@ -67,7 +74,10 @@ architecture/test documentation is in `docs/` (`ARCHITECTURE.md`, `TESTING.md`, 
 - **Report contract:** the stable downstream contract is the `@ExportedBean` build action plus
   JSON and SARIF 2.1.0 endpoints. Findings are bounded to 200 per report with `findingsTruncated`;
   full vulnerability data remains in Harbor, linked from the report.
-- **Console feedback (M12):** `ScanSummaryFormatter` renders the severity-count summary block and
+- **Configuration governance (M12):** the global configuration is `@Symbol("harbor")` for JCasC
+  and keeps a bounded in-memory audit trail of changes; `ExtendHarborConfiguration` (implied by
+  `Jenkins.ADMINISTER`) guards the configure action and server form-fill endpoints.
+- **Console feedback (M13):** `ScanSummaryFormatter` renders the severity-count summary block and
   the threshold-failure abort message from the persisted `ScanReport`, so the console alone
   explains the outcome.
 

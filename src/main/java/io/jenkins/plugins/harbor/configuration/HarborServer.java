@@ -9,6 +9,7 @@ import hudson.security.ACL;
 import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.client.models.Severity;
+import io.jenkins.plugins.harbor.security.HarborPermissions;
 import java.io.Serializable;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -138,7 +139,7 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
          */
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
         public static FormValidation doCheckBaseUrl(@QueryParameter String value) {
-            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            if (!HarborPermissions.canConfigure()) {
                 return FormValidation.error("You do not have sufficient permissions.");
             }
             if (value == null || value.trim().isEmpty()) {
@@ -161,7 +162,7 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
         public static FormValidation doCheckName(@QueryParameter String value) {
-            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            if (!HarborPermissions.canConfigure()) {
                 return FormValidation.error("You do not have sufficient permissions.");
             }
             if (value == null || value.trim().isEmpty()) {
@@ -172,7 +173,7 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
         public ListBoxModel doFillWebhookSecretIdItems(@QueryParameter String webhookSecretId) {
-            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            if (!HarborPermissions.canConfigure()) {
                 return new StandardListBoxModel().includeCurrentValue(webhookSecretId);
             }
 
@@ -188,7 +189,7 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
         public ListBoxModel doFillSeverityItems(@QueryParameter String severity) {
-            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            if (!HarborPermissions.canConfigure()) {
                 return new ListBoxModel();
             }
             ListBoxModel items = new ListBoxModel();

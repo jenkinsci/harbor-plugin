@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <!--
+      The localizer Maven plugin generates Messages classes whose accessor methods are
+      named "_Key" (e.g. io.jenkins.plugins.harbor.security.Messages#_Group), which
+      trips the method-naming convention detector.
+    -->
+    <Match>
+        <Class name="io.jenkins.plugins.harbor.security.Messages"/>
+        <Bug pattern="NM_METHOD_NAMING_CONVENTION"/>
+    </Match>
+</FindBugsFilter>

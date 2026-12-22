@@ -85,12 +85,26 @@
       <groupId>org.jenkins-ci.plugins.workflow</groupId>
       <artifactId>workflow-support</artifactId>
     </dependency>
+    <!-- provides the @Symbol annotation used for configuration-as-code binding -->
+    <dependency>
+      <groupId>org.jenkins-ci</groupId>
+      <artifactId>symbol-annotation</artifactId>
+      <version>1.25</version>
+      <scope>provided</scope>
+    </dependency>
 
     <!-- test only: version must stay in sync with the okhttp version brought in by okhttp-api -->
     <dependency>
       <groupId>com.squareup.okhttp3</groupId>
       <artifactId>mockwebserver</artifactId>
       <version>5.5.0</version>
+      <scope>test</scope>
+    </dependency>
+    <!-- test only: configuration-as-code round-trip test harness -->
+    <dependency>
+      <groupId>io.jenkins.configuration-as-code</groupId>
+      <artifactId>test-harness</artifactId>
+      <version>2160.v83dd55ee0c65</version>
       <scope>test</scope>
     </dependency>
     <dependency>

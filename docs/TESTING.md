@@ -61,6 +61,12 @@ runs reuse it.
 - `service/HarborApiRetryTest`: retry classification (429/5xx/IO vs. 4xx/malformed JSON) and
   bounded exponential backoff.
 - `steps/WaitForHarborWebhookRestartTest`: paused step behavior across a controller restart.
+- `security/HarborPermissionTest`: permission registration/implied-by check, form-fill
+  enforcement via `MockAuthorizationStrategy` + `ACL.as2`, and denial of `configure()`.
+- `configuration/HarborConfigurationAuditTest`: bounded, newest-first change log, attribution,
+  and rendering of the change-history table on `manage/configure`.
+- `configuration/JCasCRoundTripTest`: `@Symbol("harbor")` YAML round-trip through the
+  configuration-as-code test harness (`harbor-jcasc.yml` fixture).
 
 ## Adding tests
 

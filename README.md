@@ -137,6 +137,51 @@ Special cases:
 The effective threshold and its source (`pipeline step`, `server default`, or `global default`)
 are written to the build log and included in the scan report.
 
+### Permissions
+
+Managing the Harbor global configuration (global severity, timeout, poll interval, webhook-secret
+requirement, and the Harbor server list) requires the **Extend Harbor Configuration** permission
+(`io.jenkins.plugins.harbor.security.HarborPermissions/ExtendHarborConfiguration`). The permission
+is implied by `Overall/Administer`, so administrators are unaffected. With a matrix or role-based
+authorization strategy you can grant it to a dedicated group so that Harbor server records can be
+managed without Overall/Administer.
+
+### Configuration change history
+
+The global configuration page keeps a bounded, in-memory audit trail (newest first, most recent
+100 entries) of security-relevant changes: global severity, timeout, poll interval,
+require-webhook-secret, and added/removed/updated Harbor server records. Each entry records the
+timestamp, the acting user, and a summary of the change. The trail is not persisted across
+controller restarts; for durable auditing use Jenkins'
+[audit trail](https://plugins.jenkins.io/audit_trail/) ecosystem or Configuration as Code (below).
+
+### Configuration as Code (JCasC)
+
+The plugin publishes `@Symbol("harbor")`, so all settings can be managed declaratively:
+
+```yaml
+unclassified:
+  harbor:
+    severity: High
+    timeout: 1h
+    pollInterval: 30s
+    requireWebhookSecret: true
+    servers:
+      - name: Harbor Example
+        baseUrl: https://harbor.example.com/api/v2.0
+        webhookSecretId: harbor_webhook_secret
+        # severity: HIGH            # optional per-server threshold override
+        # timeout: 30m             # optional per-server wait bound
+        # pollInterval: 15s        # optional per-server poll interval
+        # abortPipeline: true      # optional per-server abort policy
+        # skipTlsVerify: false     # opt-in insecure TLS compatibility
+        # debugLogging: false       # logs request line and status only
+```
+
+Field names match the form fields on the global configuration page; see
+`src/test/resources/io/jenkins/plugins/harbor/configuration/harbor-jcasc.yml` for a tested
+round-trip fixture.
+
 ## Pipeline usage
 
 Use the Pipeline Snippet Generator (`Pipeline Syntax` → `Snippet Generator` → `waitForHarborWebHook`)

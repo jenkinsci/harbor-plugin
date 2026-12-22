@@ -19,16 +19,16 @@ acceptance criteria are met except for the consciously documented deviations bel
 considered complete. The review identified the following residual findings that drive the next
 phase:
 
-| ID | Area | Severity | Finding | Target |
-| --- | --- | --- | --- | --- |
-| R-01 | Waiting/resilience | High | While paused the step only reacts to webhooks (or a resume); a lost or misconfigured webhook is not detected until the overall `timeout` expires. There is no polling fallback even though Harbor scan status can be re-queried. | M7 |
-| R-02 | Retry behavior | Medium | A single transient Harbor API/network failure during `checkScanStatus()` records an `ERROR` report and aborts immediately. There is no bounded retry/backoff for 429/5xx/timeouts and no re-check of the remaining deadline. | M7 |
-| R-03 | CPS restart safety | Medium | No test exercises a paused execution across a Jenkins controller restart (`RestartableJenkinsRule`); `onResume()` reconstruction of timeout/listener/state is untested, and `onResume()` still registers a listener even when the execution is already `completed`. | M7/M8 |
-| R-04 | Transport bounds | Medium | `HarborClientImpl.httpGet()` reads the full response body into memory without a byte cap. The vulnerability additions endpoint fetches the complete report in one request with no pagination/size limit; only the stored findings are truncated to 200. | M9 |
-| R-05 | Webhook policy | Medium | Backward-compatible default still accepts unauthenticated webhooks when no secret is configured (warning only) with no explicit fail-closed option. The endpoint has no abuse/rate controls, and delivered events stay in the digest-keyed cache for up to 2 hours. | M8 |
-| R-06 | Orchestration size | Low | `WaitForHarborWebhookExecution` is 609 lines versus the ~150-line target. It still contains webhook validation/aggregation (`severityRank`), report construction, credential lookup, and lifecycle helpers, with limited direct unit tests for aggregation. | M10 |
-| R-07 | Platform/CI | Low | Jenkins baseline is 2.479.3 (Java 17); there is no Java 21 test coverage, the JDK 17 requirement is not enforced (Maven on JDK 11 fails with "Unknown packaging: hpi"), and the E2E workflow is manual-only with no scheduled regression run. README uses text tables instead of screenshots and has no CI build badge (documented deviation). | M10 |
-| R-08 | Ecosystem | Low | Optional Checks API (`checks-api`) and Warnings NG/analysis-model integration remain deferred follow-ups; SARIF output is asserted structurally but not validated against an external SARIF 2.1.0 schema/validator. | M9 |
+| ID | Area | Severity | Finding | Target | Status |
+| --- | --- | --- | --- | --- | --- |
+| R-01 | Waiting/resilience | High | While paused the step only reacts to webhooks (or a resume); a lost or misconfigured webhook is not detected until the overall `timeout` expires. There is no polling fallback even though Harbor scan status can be re-queried. | M7 | Resolved (#50) |
+| R-02 | Retry behavior | Medium | A single transient Harbor API/network failure during `checkScanStatus()` records an `ERROR` report and aborts immediately. There is no bounded retry/backoff for 429/5xx/timeouts and no re-check of the remaining deadline. | M7 | Resolved (#50) |
+| R-03 | CPS restart safety | Medium | No test exercises a paused execution across a Jenkins controller restart (`RestartableJenkinsRule`); `onResume()` reconstruction of timeout/listener/state is untested, and `onResume()` still registers a listener even when the execution is already `completed`. | M7/M8 | Resolved (#50, #51) |
+| R-04 | Transport bounds | Medium | `HarborClientImpl.httpGet()` reads the full response body into memory without a byte cap. The vulnerability additions endpoint fetches the complete report in one request with no pagination/size limit; only the stored findings are truncated to 200. | M9 | Resolved (#52) |
+| R-05 | Webhook policy | Medium | Backward-compatible default still accepts unauthenticated webhooks when no secret is configured (warning only) with no explicit fail-closed option. The endpoint has no abuse/rate controls, and delivered events stay in the digest-keyed cache for up to 2 hours. | M8 | Resolved (#51) |
+| R-06 | Orchestration size | Low | `WaitForHarborWebhookExecution` is 609 lines versus the ~150-line target. It still contains webhook validation/aggregation (`severityRank`), report construction, credential lookup, and lifecycle helpers, with limited direct unit tests for aggregation. | M10 | Resolved (#53) |
+| R-07 | Platform/CI | Low | Jenkins baseline is 2.479.3 (Java 17); there is no Java 21 test coverage, the JDK 17 requirement is not enforced (Maven on JDK 11 fails with "Unknown packaging: hpi"), and the E2E workflow is manual-only with no scheduled regression run. README uses text tables instead of screenshots and has no CI build badge (documented deviation). | M10 | Resolved (#53) |
+| R-08 | Ecosystem | Low | Optional Checks API (`checks-api`) and Warnings NG/analysis-model integration remain deferred follow-ups; SARIF output is asserted structurally but not validated against an external SARIF 2.1.0 schema/validator. | M9 | Resolved (#52; Checks API/Warnings NG documented as non-goals) |
 
 Documented deviations accepted in M1–M6:
 
@@ -74,7 +74,7 @@ Documented deviations accepted in M1–M6:
 The table below drives the milestones. Severity reflects user impact and security risk.
 
 | ID | Area | Severity | Finding | Evidence / target |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | F-01 | Webhook security | Critical | Webhook authentication is not implemented. `validateWebhook()` always returns `true`, the endpoint is an `UnprotectedRootAction` with a CSRF crumb exclusion, and `webhookSecretId` is exposed in the UI but unused. Anyone who can reach `/harbor-webhook/` can forge `SCANNING_COMPLETED` events and change build outcomes. | `WaitForHarborWebhookExecution#validateWebhook`, `HarborWebHookAction`, `HarborServer#webhookSecretId` — M1 |
 | F-02 | Webhook robustness | High | `new HarborWebhookEvent(payload)` indexes `resources[0]` and dereferences `repository`, `resource`, and `scan_overview` without validation. A malformed payload throws an uncaught runtime exception, and `doIndex()` reads the request body without a size limit and logs the complete raw payload at `FINE`. `rsp.setStatus(200)` also runs after `sendError()` in the error path. | `HarborWebhookEvent`, `HarborWebHookAction#doIndex` — M1 |
 | F-03 | Scan completion / timeout | High | The step checks Harbor once and otherwise pauses indefinitely waiting for a webhook. If image scanning is disabled, the webhook is misconfigured, or the event is lost, the pipeline hangs with no timeout. There is no documented polling fallback despite the README describing "poll or consume a webhook". | `WaitForHarborWebhookExecution#start`, `checkScanCompleted()` — M1 |
@@ -332,20 +332,20 @@ Tracking PR: #50
 Goal: a lost webhook or transient Harbor hiccup must not fail a healthy pipeline, and paused steps
 must survive controller restarts.
 
-- [ ] Add a bounded polling fallback while paused (new optional step parameter
+- [x] Add a bounded polling fallback while paused (new optional step parameter
       `pollInterval`, default e.g. `30s`, empty/`0` disables) that re-queries Harbor artifact scan
       status and routes results through the same aggregation/policy/report path as webhooks.
       Webhook delivery should win over polling, and duplicate completion must be impossible.
-- [ ] Add bounded retry with backoff for transient Harbor API failures (HTTP 429/5xx and
+- [x] Add bounded retry with backoff for transient Harbor API failures (HTTP 429/5xx and
       IO/timeout errors) respecting the overall `timeout` deadline; keep 4xx failures fast-fail
       and record the final `ERROR` report only after retries are exhausted.
-- [ ] Add an optional explicit `imageDigest` step parameter (or document/accept
+- [x] Add an optional explicit `imageDigest` step parameter (or document/accept
       `fullImageName@sha256:...` consistently) so pipelines can bypass console regex and
       `docker inspect`; validate the `sha256:<64 hex>` format and define precedence with
       `fullImageName`.
-- [ ] Add `RestartableJenkinsRule` tests covering paused execution serialization, resume via
+- [x] Add `RestartableJenkinsRule` tests covering paused execution serialization, resume via
       webhook, resume via polling, timeout reconstruction after restart, and listener removal.
-- [ ] Update `config.jelly`, `help-*.html`, README step reference, and `src/test/pipeline`
+- [x] Update `config.jelly`, `help-*.html`, README step reference, and `src/test/pipeline`
       fixtures for new parameters. Keep all new parameters optional.
 
 Acceptance: a missing/lost webhook completes via polling before the deadline; transient 5xx
@@ -359,19 +359,19 @@ Tracking PR: #51
 Goal: make webhook authentication fail-closed when operators opt in (or by default for new
 installations), bound all webhook state, and eliminate remaining lifecycle leaks.
 
-- [ ] Add a global configuration setting for strict webhook authentication (e.g. "Require
+- [x] Add a global configuration setting for strict webhook authentication (e.g. "Require
       webhook secret"), with form help/validation and a documented migration path from the
       warning-only default; reject requests with a clear log message and test misconfigured
       credentials.
-- [ ] Consume/invalidate cached events after a terminal decision, bound the event cache by
+- [x] Consume/invalidate cached events after a terminal decision, bound the event cache by
       entry count and/or payload weight, and make duplicate deliveries idempotent (no double
       completion or duplicate report actions).
-- [ ] Fix `onResume()` so completed executions do not re-register listeners; add lifecycle tests
+- [x] Fix `onResume()` so completed executions do not re-register listeners; add lifecycle tests
       proving no listener leaks after success, failure, timeout, abort, and resume.
-- [ ] Add lightweight webhook diagnostics (counters for accepted/rejected-by-reason/dispatched
+- [x] Add lightweight webhook diagnostics (counters for accepted/rejected-by-reason/dispatched
       exposed on the action or at FINE level) and evaluate a simple per-source rate limit or
       request throttling for the unauthenticated endpoint.
-- [ ] Document the shared-endpoint secret matching model (any configured server secret matches)
+- [x] Document the shared-endpoint secret matching model (any configured server secret matches)
       and recommended per-instance deployment guidance.
 
 Acceptance: strict mode rejects all unauthenticated deliveries; duplicate webhook deliveries
@@ -384,18 +384,18 @@ Tracking PR: #52
 
 Goal: bound Harbor transport resource usage and validate/complete downstream report consumers.
 
-- [ ] Enforce a configurable maximum response size in `HarborClientImpl` (for example 10 MiB)
+- [x] Enforce a configurable maximum response size in `HarborClientImpl` (for example 10 MiB)
       for artifact and vulnerability additions endpoints, failing with a clear `HarborException`
       instead of reading unbounded bodies; cover with `MockWebServer` tests.
-- [ ] Implement pagination/chunked retrieval (or a documented size-limited request strategy) for
+- [x] Implement pagination/chunked retrieval (or a documented size-limited request strategy) for
       the vulnerability additions endpoint where Harbor supports it; keep `findingsTruncated`
       accurate and avoid loading full reports into memory when only 200 findings are stored.
-- [ ] Validate generated SARIF against the SARIF 2.1.0 schema (or an external validator in
+- [x] Validate generated SARIF against the SARIF 2.1.0 schema (or an external validator in
       tests) and add a regression fixture for downstream consumers.
-- [ ] Evaluate and, if accepted, implement optional Checks API (`checks-api`) integration to
+- [x] Evaluate and, if accepted, implement optional Checks API (`checks-api`) integration to
       publish SCM check runs with summary/annotations, disabled by default and without forcing a
       hard dependency; otherwise document the decision.
-- [ ] Evaluate Warnings NG/analysis-model integration (native vs. SARIF artifact consumption) and
+- [x] Evaluate Warnings NG/analysis-model integration (native vs. SARIF artifact consumption) and
       document the supported consumption path.
 
 Acceptance: Harbor responses are size-bounded; additions retrieval cannot exhaust controller
@@ -409,21 +409,21 @@ Tracking PR: #53
 Goal: finish the M2 refactor target, modernize the build platform, and make compatibility
 evidence continuous.
 
-- [ ] Extract the remaining pure logic from `WaitForHarborWebhookExecution` (multi-resource
+- [x] Extract the remaining pure logic from `WaitForHarborWebhookExecution` (multi-resource
       decision aggregation, report construction, webhook validation helpers) into testable
       service classes, add direct unit tests for aggregation, and reduce the execution to
       lifecycle orchestration; update `docs/ARCHITECTURE.md`.
-- [ ] Upgrade the Jenkins baseline/BOM to the current supported LTS as one coordinated change,
+- [x] Upgrade the Jenkins baseline/BOM to the current supported LTS as one coordinated change,
       verify `mvn clean verify` on Java 17 and 21, and update `AGENTS.md`, README requirements,
       and docs.
-- [ ] Make the JDK 17+ requirement fail fast and clearly (Maven Enforcer rule, toolchains, or
+- [x] Make the JDK 17+ requirement fail fast and clearly (Maven Enforcer rule, toolchains, or
       Maven wrapper) so a JDK 11 default does not produce "Unknown packaging: hpi".
-- [ ] Add a scheduled (e.g. weekly) E2E workflow run or release gate in addition to
+- [x] Add a scheduled (e.g. weekly) E2E workflow run or release gate in addition to
       `workflow_dispatch`, retain report artifacts, and update the README compatibility matrix
       from scheduled evidence.
-- [ ] Add a CI build badge/status reference to README (or document the Jenkins CI pipeline) and
+- [x] Add a CI build badge/status reference to README (or document the Jenkins CI pipeline) and
       refresh README UI examples/screenshots where text tables are insufficient.
-- [ ] Housekeeping: mark M7–M10 items and R-01–R-08 as they land and keep inline help,
+- [x] Housekeeping: mark M7–M10 items and R-01–R-08 as they land and keep inline help,
       `docs/`, and `src/test/pipeline/` in sync.
 
 Acceptance: execution class is reduced to orchestration with pure logic unit-tested; the current

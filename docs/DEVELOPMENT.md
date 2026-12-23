@@ -27,6 +27,37 @@ mvn spotless:apply
 mvn spotless:check
 ```
 
+## Jelly localization
+
+Jelly views use sibling resource bundles. For
+`src/main/resources/io/jenkins/plugins/harbor/configuration/HarborServer/config.jelly`, add the
+default English bundle `config.properties` beside it and locale variants such as
+`config_fr.properties` or `config_zh_CN.properties` using Jenkins' locale suffix convention.
+
+- Use symbolic camelCase keys such as `defaultWaitingBehavior` or `vulnerabilities`; do not use
+  English text as the key. Every key referenced by the view must exist in the default English
+  bundle.
+- Locale bundles need to override only translated keys. Missing keys fall back to the default
+  English bundle; do not add placeholder entries with empty values.
+- Keep existing English meaning, URLs, Pipeline arguments, JSON/SARIF/API field names, enum
+  values, credential IDs, and technical tokens (`Bearer`, `X-Harbor-Webhook-Token`, `sha256`)
+  unchanged. Only translate user-visible labels and prose.
+- Parameterized messages use Jenkins `MessageFormat` placeholders such as `{0}` and `{1}` with
+  Jelly syntax `${%key(arg)}`. In properties files, double literal single quotes (`''`) so
+  `MessageFormat` renders one apostrophe.
+- Message values may contain simple HTML formatting such as `<code>`, `<em>`, or links. Keep the
+  markup balanced, escape literal `<` and `>` as `&lt;`/`&gt;` in property values, and avoid
+  splitting a sentence across multiple keys so spacing and grammar remain translatable.
+- Help HTML is a separate resource type: default files stay `help-<field>.html`, localized
+  variants use `help-<field>_<locale>.html`, and English remains the fallback. Java-side UI
+  strings (display names, `ListBoxModel` options, `FormValidation` messages) are out of scope for
+  the Jelly localization bundles and should be handled in a separate change.
+
+Verify localization with `mvn test -Dtest=JellyLocalizationTest,WaitForHarborWebhookStepTest`,
+then run `mvn spotless:apply` and `mvn clean verify`. To check a locale manually, run
+`mvn hpi:run` and request the page with an `Accept-Language` header or configure the user's
+language in Jenkins.
+
 ## IDE setup
 
 Import the project as a Maven project in IntelliJ IDEA or Eclipse. Use JDK 21 and enable

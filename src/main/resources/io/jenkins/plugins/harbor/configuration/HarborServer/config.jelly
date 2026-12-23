@@ -1,38 +1,36 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form" xmlns:c="/lib/credentials">
-    <f:entry title="${%Name}" field="name">
+    <f:entry title="${%name}" field="name">
         <f:textbox/>
     </f:entry>
-    <f:entry title="${%Base URL}" field="baseUrl">
+    <f:entry title="${%baseUrl}" field="baseUrl">
         <f:textbox/>
     </f:entry>
-    <f:entry title="${%Webhook Secret}" field="webhookSecretId">
+    <f:entry title="${%webhookSecret}" field="webhookSecretId">
         <c:select/>
     </f:entry>
     <f:entry>
         <div class="inblock">
-            Optional but recommended: select a Secret text credential here, then configure the Harbor
-            webhook target's Auth Header as <code>Bearer &lt;secret&gt;</code>. See the
-            <em>Webhook setup</em> section of the plugin README for the full path.
+            ${%webhookSecretGuidance}
         </div>
     </f:entry>
-    <f:entry title="${%Default acceptable severity}" field="severity">
+    <f:entry title="${%defaultAcceptableSeverity}" field="severity">
         <f:select/>
     </f:entry>
     <f:advanced>
-        <f:entry title="${%Timeout}" field="timeout">
-            <f:textbox placeholder="use global default"/>
+        <f:entry title="${%timeout}" field="timeout">
+            <f:textbox placeholder="${%globalDefaultPlaceholder}"/>
         </f:entry>
-        <f:entry title="${%Poll Interval}" field="pollInterval">
-            <f:textbox placeholder="use global default"/>
+        <f:entry title="${%pollInterval}" field="pollInterval">
+            <f:textbox placeholder="${%globalDefaultPlaceholder}"/>
         </f:entry>
-        <f:entry title="${%Abort Pipeline}" field="abortPipeline">
+        <f:entry title="${%abortPipeline}" field="abortPipeline">
             <f:checkbox default="true"/>
         </f:entry>
-        <f:entry title="${%Disable Https Certificate Check}" field="skipTlsVerify">
+        <f:entry title="${%disableHttpsCertificateCheck}" field="skipTlsVerify">
             <f:checkbox default="false"/>
         </f:entry>
-        <f:entry title="${%Debug Logging}" field="debugLogging">
+        <f:entry title="${%debugLogging}" field="debugLogging">
             <f:checkbox default="false"/>
         </f:entry>
     </f:advanced>

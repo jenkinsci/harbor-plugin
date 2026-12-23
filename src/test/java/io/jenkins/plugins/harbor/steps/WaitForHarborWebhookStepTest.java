@@ -1,6 +1,7 @@
 package io.jenkins.plugins.harbor.steps;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -664,6 +665,23 @@ public class WaitForHarborWebhookStepTest {
                 page.contains("id=\"jenkins\""),
                 "missing layout wrapper, body=" + page.substring(0, Math.min(500, page.length())));
         assertTrue(page.contains("</html>"));
+        // Localized labels come from the sibling index.properties bundle.
+        assertTrue(page.contains("Acceptable severity threshold"));
+        assertTrue(page.contains("Severity summary"));
+        assertTrue(page.contains("<th>Duration</th>"));
+        assertTrue(page.contains("Total 2, fixable 1"));
+        assertTrue(page.contains("Showing 1 finding(s)."));
+        assertTrue(page.contains("Machine-readable:"));
+        assertTrue(page.contains("JSON API"));
+        assertTrue(page.contains("JSON report"));
+        assertTrue(page.contains("SARIF 2.1.0"));
+        assertTrue(page.contains(">PASSED<"));
+        assertTrue(page.contains("High (PIPELINE_STEP)"));
+        assertFalse(page.contains("vulnerabilitiesValue"));
+        assertFalse(page.contains("durationUnit"));
+        assertFalse(page.contains("showingFindings"));
+        assertFalse(page.contains("machineReadable"));
+        assertFalse(page.contains("severitySummary"));
     }
 
     @Test

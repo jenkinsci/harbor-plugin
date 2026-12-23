@@ -1,51 +1,48 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core"
          xmlns:f="/lib/form">
-    <f:section title="${%Harbor}">
-        <f:section title="${%Default waiting behavior}">
-            <f:entry title="${%Default timeout}" field="timeout">
+    <f:section title="${%harborTitle}">
+        <f:section title="${%defaultWaitingBehavior}">
+            <f:entry title="${%defaultTimeout}" field="timeout">
                 <f:textbox default="1h"/>
             </f:entry>
-            <f:entry title="${%Default poll interval}" field="pollInterval">
+            <f:entry title="${%defaultPollInterval}" field="pollInterval">
                 <f:textbox default="30s"/>
             </f:entry>
         </f:section>
-        <f:entry title="${%Default acceptable severity}" field="severity">
+        <f:entry title="${%defaultAcceptableSeverity}" field="severity">
             <f:select/>
         </f:entry>
-        <f:entry title="${%Require webhook secret}" field="requireWebhookSecret">
+        <f:entry title="${%requireWebhookSecret}" field="requireWebhookSecret">
             <f:checkbox default="false"/>
         </f:entry>
         <f:entry>
             <div class="inblock">
                 <j:choose>
                     <j:when test="${instance.requireWebhookSecret}">
-                        Webhook authentication is enforced: deliveries without a matching Webhook Secret
-                        are rejected with HTTP 401.
+                        ${%webhookGuidanceEnforced}
                     </j:when>
                     <j:otherwise>
-                        Webhook authentication is recommended for Internet-facing or shared Jenkins
-                        installations, but optional. Enable it after assessing deployment exposure; see
-                        the Webhook Secret help on each Harbor server for the setup path.
+                        ${%webhookGuidanceRecommended}
                     </j:otherwise>
                 </j:choose>
             </div>
         </f:entry>
-        <f:entry title="${%Harbor Servers}">
-            <f:repeatableHeteroProperty field="servers" hasHeader="true" addCaption="${%AddHarborButton}">
+        <f:entry title="${%harborServers}">
+            <f:repeatableHeteroProperty field="servers" hasHeader="true" addCaption="${%addHarborButton}">
                 <div align="right">
                     <f:repeatableDeleteButton/>
                 </div>
             </f:repeatableHeteroProperty>
         </f:entry>
         <j:if test="${!instance.configurationChanges.isEmpty()}">
-            <f:section title="${%Configuration change history}">
+            <f:section title="${%configurationChangeHistory}">
                 <f:entry>
                     <table class="sortable-pair" style="width:auto;">
                         <tr>
-                            <th>${%Time}</th>
-                            <th>${%Changed by}</th>
-                            <th>${%Changes}</th>
+                            <th>${%time}</th>
+                            <th>${%changedBy}</th>
+                            <th>${%changes}</th>
                         </tr>
                         <j:forEach var="change" items="${instance.configurationChanges}">
                             <tr>

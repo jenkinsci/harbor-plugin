@@ -744,8 +744,10 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
-    public void slowPollsDoNotStarvePollingForOtherBuilds() throws Exception {
+    public void slowPollsDoNotBlockOtherBuildsWhileWorkerCapacityRemains() throws Exception {
         jenkins.jenkins.setNumExecutors(4);
+        // Two slow polls use 2 of the default 8 poll workers, leaving capacity for the fast build.
+        // Full saturation behavior is covered by PollSchedulerTest.
         CountDownLatch slowPollsStarted = new CountDownLatch(2);
         CountDownLatch releaseSlowPolls = new CountDownLatch(1);
         AtomicBoolean finishSlowPolls = new AtomicBoolean();

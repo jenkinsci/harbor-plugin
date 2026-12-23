@@ -52,6 +52,31 @@ class PollSchedulerTest {
     }
 
     @Test
+    void saturatedPoolRetriesAllPendingPollsWithoutDroppingThem() throws Exception {
+        scheduler = PollScheduler.createForTesting(2, 20L);
+        CountDownLatch workersStarted = new CountDownLatch(2);
+        CountDownLatch releaseWorkers = new CountDownLatch(1);
+        for (int i = 0; i < 2; i++) {
+            scheduler.scheduleTask(
+                    () -> {
+                        workersStarted.countDown();
+                        await(releaseWorkers);
+                    },
+                    0L);
+        }
+        assertTrue(workersStarted.await(5, TimeUnit.SECONDS));
+
+        int pending = 3;
+        CountDownLatch allRan = new CountDownLatch(pending);
+        for (int i = 0; i < pending; i++) {
+            scheduler.scheduleTask(allRan::countDown, 0L);
+        }
+        assertFalse(allRan.await(100, TimeUnit.MILLISECONDS));
+        releaseWorkers.countDown();
+        assertTrue(allRan.await(5, TimeUnit.SECONDS), "all rescheduled polls should run once workers free");
+    }
+
+    @Test
     void cancellingAnOverloadedPollPreventsExecution() throws Exception {
         scheduler = PollScheduler.createForTesting(1, 20L);
         CountDownLatch workerStarted = new CountDownLatch(1);

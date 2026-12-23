@@ -19,10 +19,17 @@ import java.util.logging.Logger;
  * Shared scheduler for Harbor scan polling.
  *
  * <p>A lightweight single-thread timer wakes due polls and hands each one to a bounded worker pool;
- * the timer thread never performs blocking Harbor I/O. The worker pool has a fixed maximum number
- * of concurrent polls and no queue ({@link SynchronousQueue}). When every worker is busy, the poll
- * is rescheduled after a short overload delay instead of piling up behind slow Harbor requests, so
- * slow polls in one set of builds cannot starve other builds and no poll is silently dropped.
+ * the timer thread never performs blocking Harbor I/O. Each poll {@link Handle} has at most one
+ * pending trigger, though triggers for different executions may wait in the timer's scheduled
+ * queue.
+ *
+ * <p>The worker pool has a fixed maximum number of concurrent polls (8 by default) and no queue
+ * ({@link SynchronousQueue}). When every worker is busy, the poll is rescheduled after a short
+ * overload delay instead of piling up in a worker queue, and no poll is silently dropped. This
+ * bounds worker-queue growth and lets polls make progress as soon as a worker becomes free. It does
+ * not preempt an in-flight blocking Harbor request: when all workers are saturated, other polls
+ * wait and are retried until capacity frees, so their delay is bounded by the in-flight request
+ * duration (including the HTTP client timeouts).
  *
  * <p>Polling is kept separate from {@link TimeoutScheduler} so blocking poll requests never delay
  * timeout delivery. Returned {@link Handle}s are transient execution state and are never serialized

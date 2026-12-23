@@ -16,6 +16,21 @@
         <f:entry title="${%Require webhook secret}" field="requireWebhookSecret">
             <f:checkbox default="false"/>
         </f:entry>
+        <f:entry>
+            <div class="inblock">
+                <j:choose>
+                    <j:when test="${instance.requireWebhookSecret}">
+                        Webhook authentication is enforced: deliveries without a matching Webhook Secret
+                        are rejected with HTTP 401.
+                    </j:when>
+                    <j:otherwise>
+                        Webhook authentication is recommended for Internet-facing or shared Jenkins
+                        installations, but optional. Enable it after assessing deployment exposure; see
+                        the Webhook Secret help on each Harbor server for the setup path.
+                    </j:otherwise>
+                </j:choose>
+            </div>
+        </f:entry>
         <f:entry title="${%Harbor Servers}">
             <f:repeatableHeteroProperty field="servers" hasHeader="true" addCaption="${%AddHarborButton}">
                 <div align="right">

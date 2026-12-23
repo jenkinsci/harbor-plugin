@@ -9,6 +9,13 @@
     <f:entry title="${%Webhook Secret}" field="webhookSecretId">
         <c:select/>
     </f:entry>
+    <f:entry>
+        <div class="inblock">
+            Optional but recommended: select a Secret text credential here, then configure the Harbor
+            webhook target's Auth Header as <code>Bearer &lt;secret&gt;</code>. See the
+            <em>Webhook setup</em> section of the plugin README for the full path.
+        </div>
+    </f:entry>
     <f:entry title="${%Default acceptable severity}" field="severity">
         <f:select/>
     </f:entry>

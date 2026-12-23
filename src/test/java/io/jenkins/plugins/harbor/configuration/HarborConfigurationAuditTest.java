@@ -1,11 +1,17 @@
 package io.jenkins.plugins.harbor.configuration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.cloudbees.plugins.credentials.CredentialsScope;
+import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
+import hudson.util.Secret;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.domain.ConfigurationChange;
+import java.util.Collections;
 import java.util.List;
+import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
@@ -25,7 +31,7 @@ public class HarborConfigurationAuditTest {
         config.setSeverity(Severity.Critical);
         config.setTimeout("30m");
         config.setRequireWebhookSecret(true);
-        config.setServers(java.util.Collections.singletonList(
+        config.setServers(Collections.singletonList(
                 new HarborServer("local", "https://harbor.example.com/api/v2.0", null, false, false)));
         config.recordConfigurationChange(before);
 
@@ -35,16 +41,161 @@ public class HarborConfigurationAuditTest {
         assertTrue(description.contains("severity: High -> Critical"), description);
         assertTrue(description.contains("timeout: 1h -> 30m"), description);
         assertTrue(description.contains("requireWebhookSecret: false -> true"), description);
-        assertTrue(description.contains("servers: [] -> [local]"), description);
+        assertTrue(description.contains("server local: added"), description);
         assertTrue(changes.get(0).getTimestamp() > 0);
+    }
+
+    @Test
+    public void serverSettingChangesAreRecorded(JenkinsRule j) {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        HarborServer beforeServer =
+                new HarborServer("local", "https://harbor.example.com/api/v2.0", "old-secret-id", false, false);
+        beforeServer.setSeverity(Severity.High);
+        beforeServer.setTimeout("30m");
+        beforeServer.setPollInterval("15s");
+        beforeServer.setAbortPipeline(Boolean.TRUE);
+        config.setServers(Collections.singletonList(beforeServer));
+        HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
+                HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+
+        HarborServer afterServer =
+                new HarborServer("local", "https://harbor-new.example.com/api/v2.0", "new-secret-id", true, true);
+        afterServer.setSeverity(Severity.Critical);
+        afterServer.setTimeout("1h");
+        afterServer.setPollInterval("60s");
+        afterServer.setAbortPipeline(Boolean.FALSE);
+        config.setServers(Collections.singletonList(afterServer));
+        config.recordConfigurationChange(before);
+
+        List<ConfigurationChange> changes = config.getConfigurationChanges();
+        assertEquals(1, changes.size());
+        String description = changes.get(0).getChanges();
+        assertTrue(description.contains("server local: "), description);
+        assertTrue(
+                description.contains(
+                        "baseUrl: https://harbor.example.com/api/v2.0 -> https://harbor-new.example.com/api/v2.0"),
+                description);
+        assertTrue(description.contains("webhookSecretId: old-secret-id -> new-secret-id"), description);
+        assertTrue(description.contains("skipTlsVerify: false -> true"), description);
+        assertTrue(description.contains("debugLogging: false -> true"), description);
+        assertTrue(description.contains("severity: High -> Critical"), description);
+        assertTrue(description.contains("timeout: 30m -> 1h"), description);
+        assertTrue(description.contains("pollInterval: 15s -> 60s"), description);
+        assertTrue(description.contains("abortPipeline: true -> false"), description);
+    }
+
+    @Test
+    public void serverAddRemoveAndRenameAreRecorded(JenkinsRule j) {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
+                HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+
+        config.setServers(Collections.singletonList(
+                new HarborServer("local", "https://harbor.example.com/api/v2.0", null, false, false)));
+        config.recordConfigurationChange(before);
+        assertTrue(
+                config.getConfigurationChanges().get(0).getChanges().contains("server local: added"),
+                config.getConfigurationChanges().get(0).getChanges());
+
+        before = HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+        config.setServers(Collections.singletonList(
+                new HarborServer("renamed", "https://harbor.example.com/api/v2.0", null, false, false)));
+        config.recordConfigurationChange(before);
+        String renameDescription = config.getConfigurationChanges().get(0).getChanges();
+        assertTrue(renameDescription.contains("server local: removed"), renameDescription);
+        assertTrue(renameDescription.contains("server renamed: added"), renameDescription);
+
+        before = HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+        config.setServers(Collections.emptyList());
+        config.recordConfigurationChange(before);
+        assertTrue(
+                config.getConfigurationChanges().get(0).getChanges().contains("server renamed: removed"),
+                config.getConfigurationChanges().get(0).getChanges());
+    }
+
+    @Test
+    public void baseUrlCredentialsAreRedacted(JenkinsRule j) {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setServers(Collections.singletonList(new HarborServer(
+                "local", "https://alice:old-secret@harbor.example.com/api/v2.0?token=old-token", null, false, false)));
+        HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
+                HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+        config.setServers(Collections.singletonList(new HarborServer(
+                "local", "https://bob:new-secret@harbor.example.com/api/v3.0?token=new-token", null, false, false)));
+        config.recordConfigurationChange(before);
+
+        String description = config.getConfigurationChanges().get(0).getChanges();
+        assertTrue(description.contains("baseUrl:"), description);
+        assertTrue(description.contains("<redacted>@harbor.example.com"), description);
+        assertTrue(description.contains("/api/v2.0?<redacted> -> "), description);
+        assertTrue(description.contains("/api/v3.0?<redacted>"), description);
+        assertFalse(description.contains("alice"), description);
+        assertFalse(description.contains("bob"), description);
+        assertFalse(description.contains("old-secret"), description);
+        assertFalse(description.contains("new-secret"), description);
+        assertFalse(description.contains("old-token"), description);
+        assertFalse(description.contains("new-token"), description);
+    }
+
+    @Test
+    public void baseUrlWithOnlyRedactedPartsChangedIsStillRecorded(JenkinsRule j) {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setServers(Collections.singletonList(
+                new HarborServer("local", "https://alice:old-secret@harbor.example.com/api/v2.0", null, false, false)));
+        HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
+                HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+        config.setServers(Collections.singletonList(
+                new HarborServer("local", "https://bob:new-secret@harbor.example.com/api/v2.0", null, false, false)));
+        config.recordConfigurationChange(before);
+
+        String description = config.getConfigurationChanges().get(0).getChanges();
+        assertTrue(description.contains("baseUrl: <redacted URL changed>"), description);
+        assertFalse(description.contains("alice"), description);
+        assertFalse(description.contains("old-secret"), description);
+        assertFalse(description.contains("new-secret"), description);
+    }
+
+    @Test
+    public void webhookCredentialChangesNeverRecordSecretValues(JenkinsRule j) {
+        SystemCredentialsProvider.getInstance()
+                .getCredentials()
+                .add(new StringCredentialsImpl(
+                        CredentialsScope.GLOBAL,
+                        "webhook-secret-id",
+                        null,
+                        Secret.fromString("super-secret-webhook-token")));
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
+                HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+        config.setServers(Collections.singletonList(
+                new HarborServer("local", "https://harbor.example.com/api/v2.0", "webhook-secret-id", false, false)));
+        config.recordConfigurationChange(before);
+
+        String added = config.getConfigurationChanges().get(0).getChanges();
+        assertTrue(added.contains("server local: added"), added);
+        assertFalse(added.contains("super-secret-webhook-token"), added);
+
+        before = HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+        config.setServers(Collections.singletonList(
+                new HarborServer("local", "https://harbor.example.com/api/v2.0", null, false, false)));
+        config.recordConfigurationChange(before);
+        String cleared = config.getConfigurationChanges().get(0).getChanges();
+        assertTrue(cleared.contains("webhookSecretId: webhook-secret-id -> (unset)"), cleared);
+        assertFalse(cleared.contains("super-secret-webhook-token"), cleared);
     }
 
     @Test
     public void noEntryIsRecordedWhenNothingChanged(JenkinsRule j) {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         config.setSeverity(Severity.High);
+        config.setServers(List.of(
+                new HarborServer("a", "https://a.example.com/api/v2.0", null, false, false),
+                new HarborServer("b", "https://b.example.com/api/v2.0", null, false, false)));
         HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
                 HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+        config.setServers(List.of(
+                new HarborServer("b", "https://b.example.com/api/v2.0", null, false, false),
+                new HarborServer("a", "https://a.example.com/api/v2.0", null, false, false)));
         config.recordConfigurationChange(before);
         assertTrue(config.getConfigurationChanges().isEmpty());
     }

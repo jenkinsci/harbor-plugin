@@ -156,8 +156,11 @@ managed without Overall/Administer.
 
 The global configuration page keeps a bounded, in-memory audit trail (newest first, most recent
 100 entries) of security-relevant changes: global severity, timeout, poll interval,
-require-webhook-secret, and added/removed/updated Harbor server records. Each entry records the
-timestamp, the acting user, and a summary of the change. The trail is not persisted across
+require-webhook-secret, and per-server base URL, webhook secret credential ID, TLS verification and
+debug logging policy, severity threshold, timeout, poll interval, abort policy, and
+added/removed/renamed Harbor server records. Each entry records the timestamp, the acting user, and
+a summary of the change. Base URL credentials and query/fragment data are redacted, and webhook
+secret values are never recorded (only the credential ID). The trail is not persisted across
 controller restarts; for durable auditing use Jenkins'
 [audit trail](https://plugins.jenkins.io/audit_trail/) ecosystem or Configuration as Code (below).
 

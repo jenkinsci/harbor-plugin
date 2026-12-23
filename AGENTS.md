@@ -21,7 +21,7 @@
 - `src/main/java/io/jenkins/plugins/harbor/webhook/`
   - `WebhookAuthenticator`: constant-time shared-secret verification against configured `StringCredentials`.
 - `src/main/java/io/jenkins/plugins/harbor/configuration/`
-  - Global Jenkins configuration (global default severity, waiting-policy defaults) and named Harbor server records (optional server severity, webhook secret credential ID). The global configuration is `@Symbol("harbor")` for JCasC and keeps a bounded in-memory audit trail of configuration changes (`ConfigurationSnapshot` diff in `configure()`).
+  - Global Jenkins configuration (global default severity, waiting-policy defaults) and named Harbor server records (optional server severity, webhook secret credential ID). The global configuration is `@Symbol("harbor")` for JCasC and keeps a bounded in-memory audit trail of configuration changes (`ConfigurationSnapshot` diff in `configure()`, covering global fields and per-server settings with redacted base URLs and credential IDs only).
 - `src/main/java/io/jenkins/plugins/harbor/security/`
   - `HarborPermissions`: the `ExtendHarborConfiguration` permission (implied by `Jenkins.ADMINISTER`) guarding the global configure action and server form-fill endpoints.
 - `src/main/java/io/jenkins/plugins/harbor/client/`

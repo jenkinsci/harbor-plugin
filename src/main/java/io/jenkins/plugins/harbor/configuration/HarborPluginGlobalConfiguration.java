@@ -10,12 +10,17 @@ import io.jenkins.plugins.harbor.domain.ConfigurationChange;
 import io.jenkins.plugins.harbor.security.HarborPermissions;
 import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.Serializable;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.logging.Logger;
 import jenkins.model.GlobalConfiguration;
 import jenkins.model.Jenkins;
@@ -177,40 +182,38 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
         return id == null || id.trim().isEmpty() ? "unknown" : id;
     }
 
-    /** Immutable snapshot of the security-relevant global settings, used to build the audit trail. */
+    /**
+     * Immutable snapshot of the security-relevant global and per-server settings, used to build the
+     * audit trail. Base URLs are redacted before being written to the audit description, and webhook
+     * secrets are represented only by their credential ID.
+     */
     static final class ConfigurationSnapshot {
         private final boolean requireWebhookSecret;
         private final Severity severity;
         private final String timeout;
         private final String pollInterval;
-        private final Set<String> serverNames;
+        private final Map<String, ServerSnapshot> servers;
 
         private ConfigurationSnapshot(
                 boolean requireWebhookSecret,
                 Severity severity,
                 String timeout,
                 String pollInterval,
-                Set<String> serverNames) {
+                Map<String, ServerSnapshot> servers) {
             this.requireWebhookSecret = requireWebhookSecret;
             this.severity = severity;
             this.timeout = timeout;
             this.pollInterval = pollInterval;
-            this.serverNames = serverNames;
+            this.servers = servers;
         }
 
         static ConfigurationSnapshot of(HarborPluginGlobalConfiguration config) {
-            Set<String> names = new HashSet<>();
-            for (HarborServer server : config.getServers()) {
-                if (server != null) {
-                    names.add(server.getName());
-                }
-            }
             return new ConfigurationSnapshot(
                     config.isRequireWebhookSecret(),
                     config.getSeverity(),
                     config.getTimeout(),
                     config.getPollInterval(),
-                    names);
+                    serverSnapshots(config));
         }
 
         List<String> diffFrom(HarborPluginGlobalConfiguration current) {
@@ -224,27 +227,154 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
             }
             appendIfChanged(changes, "timeout", timeout, current.getTimeout());
             appendIfChanged(changes, "pollInterval", pollInterval, current.getPollInterval());
-            if (!serverNames.equals(current.serverNameSet())) {
-                changes.add("servers: " + serverNames + " -> " + current.serverNameSet());
-            }
+            appendServerChanges(changes, servers, serverSnapshots(current));
             return changes;
         }
 
-        private static void appendIfChanged(List<String> changes, String field, String before, String after) {
-            if (!Objects.equals(before, after)) {
-                changes.add(field + ": " + before + " -> " + after);
+        private static Map<String, ServerSnapshot> serverSnapshots(HarborPluginGlobalConfiguration config) {
+            Map<String, ServerSnapshot> snapshots = new TreeMap<>();
+            for (HarborServer server : config.getServers()) {
+                if (server != null) {
+                    String name = server.getName() == null ? "" : server.getName();
+                    snapshots.put(name, ServerSnapshot.of(server));
+                }
             }
+            return snapshots;
         }
-    }
 
-    private Set<String> serverNameSet() {
-        Set<String> names = new HashSet<>();
-        for (HarborServer server : getServers()) {
-            if (server != null) {
-                names.add(server.getName());
+        private static void appendServerChanges(
+                List<String> changes, Map<String, ServerSnapshot> before, Map<String, ServerSnapshot> after) {
+            Set<String> names = new TreeSet<>();
+            names.addAll(before.keySet());
+            names.addAll(after.keySet());
+            for (String name : names) {
+                ServerSnapshot previous = before.get(name);
+                ServerSnapshot current = after.get(name);
+                String label = "server " + (name.trim().isEmpty() ? "(unnamed)" : name) + ": ";
+                if (previous == null) {
+                    changes.add(label + "added");
+                } else if (current == null) {
+                    changes.add(label + "removed");
+                } else {
+                    List<String> serverChanges = previous.diffFrom(current);
+                    if (!serverChanges.isEmpty()) {
+                        changes.add(label + String.join("; ", serverChanges));
+                    }
+                }
             }
         }
-        return names;
+
+        private static void appendIfChanged(List<String> changes, String field, Object before, Object after) {
+            if (!Objects.equals(before, after)) {
+                changes.add(field + ": " + display(before) + " -> " + display(after));
+            }
+        }
+
+        private static String display(Object value) {
+            return value == null ? "(unset)" : value.toString();
+        }
+
+        private static String normalize(String value) {
+            if (value == null) {
+                return null;
+            }
+            String trimmed = value.trim();
+            return trimmed.isEmpty() ? null : trimmed;
+        }
+
+        private static String redactUrl(String value) {
+            if (value == null) {
+                return null;
+            }
+            try {
+                URI uri = new URI(value);
+                if (uri.getScheme() == null || uri.getRawAuthority() == null) {
+                    return "<redacted-url>";
+                }
+                String authority = uri.getRawAuthority();
+                int at = authority.lastIndexOf('@');
+                if (at >= 0) {
+                    authority = "<redacted>@" + authority.substring(at + 1);
+                }
+                StringBuilder redacted = new StringBuilder();
+                redacted.append(uri.getScheme()).append("://").append(authority);
+                if (uri.getRawPath() != null) {
+                    redacted.append(uri.getRawPath());
+                }
+                if (uri.getRawQuery() != null) {
+                    redacted.append("?<redacted>");
+                }
+                if (uri.getRawFragment() != null) {
+                    redacted.append("#<redacted>");
+                }
+                return redacted.toString();
+            } catch (URISyntaxException e) {
+                return "<redacted-url>";
+            }
+        }
+
+        private static final class ServerSnapshot {
+            private final String baseUrl;
+            private final String webhookSecretId;
+            private final boolean skipTlsVerify;
+            private final boolean debugLogging;
+            private final Severity severity;
+            private final String timeout;
+            private final String pollInterval;
+            private final Boolean abortPipeline;
+
+            private ServerSnapshot(
+                    String baseUrl,
+                    String webhookSecretId,
+                    boolean skipTlsVerify,
+                    boolean debugLogging,
+                    Severity severity,
+                    String timeout,
+                    String pollInterval,
+                    Boolean abortPipeline) {
+                this.baseUrl = baseUrl;
+                this.webhookSecretId = webhookSecretId;
+                this.skipTlsVerify = skipTlsVerify;
+                this.debugLogging = debugLogging;
+                this.severity = severity;
+                this.timeout = timeout;
+                this.pollInterval = pollInterval;
+                this.abortPipeline = abortPipeline;
+            }
+
+            static ServerSnapshot of(HarborServer server) {
+                return new ServerSnapshot(
+                        normalize(server.getBaseUrl()),
+                        normalize(server.getWebhookSecretId()),
+                        server.isSkipTlsVerify(),
+                        server.isDebugLogging(),
+                        server.getSeverity(),
+                        normalize(server.getTimeout()),
+                        normalize(server.getPollInterval()),
+                        server.getAbortPipeline());
+            }
+
+            List<String> diffFrom(ServerSnapshot current) {
+                List<String> changes = new ArrayList<>();
+                if (!Objects.equals(baseUrl, current.baseUrl)) {
+                    String previousUrl = redactUrl(baseUrl);
+                    String currentUrl = redactUrl(current.baseUrl);
+                    if (Objects.equals(previousUrl, currentUrl)) {
+                        changes.add("baseUrl: <redacted URL changed>");
+                    } else {
+                        appendIfChanged(changes, "baseUrl", previousUrl, currentUrl);
+                    }
+                }
+                appendIfChanged(changes, "webhookSecretId", webhookSecretId, current.webhookSecretId);
+                appendIfChanged(changes, "skipTlsVerify", skipTlsVerify, current.skipTlsVerify);
+                appendIfChanged(changes, "debugLogging", debugLogging, current.debugLogging);
+                appendIfChanged(changes, "severity", severity, current.severity);
+                appendIfChanged(changes, "timeout", timeout, current.timeout);
+                appendIfChanged(changes, "pollInterval", pollInterval, current.pollInterval);
+                appendIfChanged(changes, "abortPipeline", abortPipeline, current.abortPipeline);
+                return changes;
+            }
+        }
     }
 
     private void validateDurations() throws FormException {

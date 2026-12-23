@@ -21,9 +21,16 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
@@ -737,6 +744,136 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
+    public void slowPollsDoNotBlockOtherBuildsWhileWorkerCapacityRemains() throws Exception {
+        jenkins.jenkins.setNumExecutors(4);
+        // Two slow polls use 2 of the default 8 poll workers, leaving capacity for the fast build.
+        // Full saturation behavior is covered by PollSchedulerTest.
+        CountDownLatch slowPollsStarted = new CountDownLatch(2);
+        CountDownLatch releaseSlowPolls = new CountDownLatch(1);
+        AtomicBoolean finishSlowPolls = new AtomicBoolean();
+        ConcurrentHashMap<String, AtomicInteger> requestCounts = new ConcurrentHashMap<>();
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                String path = request.getPath();
+                String repository =
+                        path.contains("/slow-a/") ? "slow-a" : path.contains("/slow-b/") ? "slow-b" : "fast";
+                int count = requestCounts
+                        .computeIfAbsent(repository, key -> new AtomicInteger())
+                        .incrementAndGet();
+                if ("fast".equals(repository)) {
+                    return new MockResponse()
+                            .setResponseCode(200)
+                            .setBody(artifactResponse(count == 1 ? "Running" : "Success", count == 1 ? "None" : "Low"))
+                            .addHeader("Content-Type", "application/json");
+                }
+                if (count == 1) {
+                    return new MockResponse()
+                            .setResponseCode(200)
+                            .setBody(artifactResponse("Running", "None"))
+                            .addHeader("Content-Type", "application/json");
+                }
+                slowPollsStarted.countDown();
+                try {
+                    releaseSlowPolls.await(15, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                boolean finished = finishSlowPolls.get();
+                return new MockResponse()
+                        .setResponseCode(200)
+                        .setBody(artifactResponse(finished ? "Success" : "Running", finished ? "Low" : "None"))
+                        .addHeader("Content-Type", "application/json");
+            }
+        });
+
+        WorkflowJob slowAJob = createPipelineJob(
+                pipelineScript("High", true, "20s", "registry.example.com/library/slow-a:1", "100ms", DIGEST));
+        WorkflowJob slowBJob = createPipelineJob(
+                pipelineScript("High", true, "20s", "registry.example.com/library/slow-b:1", "100ms", DIGEST));
+        WorkflowJob fastJob = createPipelineJob(
+                pipelineScript("High", true, "3s", "registry.example.com/library/fast:1", "100ms", DIGEST));
+        Future<WorkflowRun> slowARun = slowAJob.scheduleBuild2(0);
+        Future<WorkflowRun> slowBRun = slowBJob.scheduleBuild2(0);
+        try {
+            assertTrue(slowPollsStarted.await(10, TimeUnit.SECONDS), "slow poll requests should be in flight");
+            WorkflowRun fastRun = fastJob.scheduleBuild2(0).get(10, TimeUnit.SECONDS);
+            jenkins.assertBuildStatusSuccess(fastRun);
+            jenkins.assertLogContains("scan completed. Severity is Low", fastRun);
+        } finally {
+            finishSlowPolls.set(true);
+            releaseSlowPolls.countDown();
+            slowARun.get(15, TimeUnit.SECONDS);
+            slowBRun.get(15, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    public void timeoutDuringPollRetryBackoffRecordsTimeout() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+        server.enqueue(
+                new MockResponse().setResponseCode(503).setBody("unavailable").setBodyDelay(1, TimeUnit.SECONDS));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "600ms", null, "100ms", null));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Transient Harbor API failure", run);
+        jenkins.assertLogContains("Timed out waiting for Harbor scan result", run);
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals(ReportDecision.TIMED_OUT.name(), report.getDecision());
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void webhookCompletionDuringPollBackoffCancelsPendingPolling() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "15s", null, "100ms", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        waitForLog(job, "Transient Harbor API failure", 10_000L);
+        assertEquals(
+                HttpURLConnection.HTTP_OK,
+                postWebhookResponseCode(readFixture("webhook-scanning-completed.json"), null, null));
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+        int requestCount = server.getRequestCount();
+        Thread.sleep(800L);
+        assertEquals(requestCount, server.getRequestCount(), "no poll should be sent after webhook completion");
+    }
+
+    @Test
+    public void abortDuringPollRetryBackoffStopsPollingAndRemovesListener() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+        server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "15s", null, "100ms", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        waitForLog(job, "Transient Harbor API failure", 10_000L);
+        WorkflowRun running = job.getLastBuild();
+        assertNotNull(running);
+        assertNotNull(running.getExecutor());
+        running.getExecutor().interrupt(hudson.model.Result.ABORTED);
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.ABORTED, run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+        int requestCount = server.getRequestCount();
+        Thread.sleep(800L);
+        assertEquals(requestCount, server.getRequestCount(), "no poll should be sent after build abort");
+    }
+
+    @Test
     public void transientHarborFailureIsRetried() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(503).setBody("unavailable"));
         server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Success", "Low")));
@@ -803,6 +940,18 @@ public class WaitForHarborWebhookStepTest {
         assertEquals(before + 1, action.getListenerCount());
         action.removeListener(listener);
         assertEquals(before, action.getListenerCount());
+    }
+
+    private static void waitForLog(WorkflowJob job, String expected, long timeoutMillis) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        while (System.currentTimeMillis() < deadline) {
+            WorkflowRun run = job.getLastBuild();
+            if (run != null && JenkinsRule.getLog(run).contains(expected)) {
+                return;
+            }
+            Thread.sleep(20L);
+        }
+        throw new AssertionError("Timed out waiting for log message: " + expected);
     }
 
     private void postWebhook(String json) throws IOException {

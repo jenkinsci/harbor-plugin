@@ -21,8 +21,12 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
@@ -108,6 +112,63 @@ public class WaitForHarborWebhookRestartTest {
             HarborScanReportAction report = completed.getAction(HarborScanReportAction.class);
             assertNotNull(report);
             assertEquals(ReportDecision.TIMED_OUT.name(), report.getDecision());
+            assertEquals(0, HarborWebHookAction.get().getListenerCount());
+            server.shutdown();
+        });
+    }
+
+    @Test
+    public void pausedStepResumesPollingAfterControllerRestart() throws Throwable {
+        server = new MockWebServer();
+        try {
+            server.start();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        AtomicBoolean scanComplete = new AtomicBoolean();
+        AtomicInteger responses = new AtomicInteger();
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                responses.incrementAndGet();
+                boolean done = scanComplete.get();
+                return new MockResponse()
+                        .setResponseCode(200)
+                        .setBody(artifactResponse(done ? "Success" : "Running", done ? "Low" : "None"))
+                        .addHeader("Content-Type", "application/json");
+            }
+        });
+        String script = pipelineScript("20s", "200ms");
+        story.then(r -> {
+            setup(r);
+            WorkflowJob job = createJob(r, "restart-poll", script);
+            job.scheduleBuild2(0);
+            assertNotNull(server.takeRequest(10, TimeUnit.SECONDS));
+            waitForLog(job, "Waiting for Harbor scan result", 15_000);
+            Thread.sleep(250);
+        });
+        story.then(r -> {
+            WorkflowJob job = r.jenkins.getItemByFullName("restart-poll", WorkflowJob.class);
+            assertNotNull(job);
+            WorkflowRun run = job.getLastBuild();
+            assertNotNull(run);
+            assertTrue(run.isBuilding(), "build should still be paused after restart");
+            // Wait for a Harbor request after restart (the immediate resume check returns
+            // Running), then let the next scheduled poll complete the scan.
+            int before = responses.get();
+            long deadline = System.currentTimeMillis() + 15_000;
+            while (responses.get() == before && System.currentTimeMillis() < deadline) {
+                Thread.sleep(100);
+            }
+            assertTrue(responses.get() > before, "resumed execution should check Harbor after restart");
+            Thread.sleep(100);
+            scanComplete.set(true);
+            WorkflowRun completed = waitForCompletion(job, 30_000);
+            r.assertBuildStatus(Result.SUCCESS, completed);
+            r.assertLogContains("scan completed. Severity is Low", completed);
+            HarborScanReportAction report = completed.getAction(HarborScanReportAction.class);
+            assertNotNull(report);
+            assertEquals(ReportDecision.PASSED.name(), report.getDecision());
             assertEquals(0, HarborWebHookAction.get().getListenerCount());
             server.shutdown();
         });

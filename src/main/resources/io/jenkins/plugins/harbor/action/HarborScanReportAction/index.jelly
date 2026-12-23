@@ -1,60 +1,60 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core" xmlns:l="/lib/layout">
-    <l:layout title="${%Harbor Scan Report}">
+    <l:layout title="${%title}">
         <l:main-panel>
             <j:set var="report" value="${it.report}"/>
     <div class="jenkins-pane">
-        <h2>Harbor Scan Report</h2>
+        <h2>${%heading}</h2>
         <j:if test="${report != null}">
             <table class="jenkins-table">
                 <tbody>
                 <tr>
-                    <th>Server</th>
+                    <th>${%server}</th>
                     <td>${it.server}</td>
                 </tr>
                 <tr>
-                    <th>Image</th>
+                    <th>${%image}</th>
                     <td>${it.image}</td>
                 </tr>
                 <tr>
-                    <th>Digest</th>
+                    <th>${%digest}</th>
                     <td>${it.digest}</td>
                 </tr>
                 <tr>
-                    <th>Decision</th>
+                    <th>${%decision}</th>
                     <td>${it.decision}</td>
                 </tr>
                 <tr>
-                    <th>Scan status</th>
+                    <th>${%scanStatus}</th>
                     <td>${it.scanStatus}</td>
                 </tr>
                 <tr>
-                    <th>Highest severity</th>
+                    <th>${%highestSeverity}</th>
                     <td>${it.severity}</td>
                 </tr>
                 <tr>
-                    <th>Acceptable severity threshold</th>
+                    <th>${%acceptableSeverityThreshold}</th>
                     <td>${it.threshold} (${it.thresholdSource})</td>
                 </tr>
                 <tr>
-                    <th>Scanner</th>
+                    <th>${%scanner}</th>
                     <td>${it.scannerName} ${it.scannerVersion}</td>
                 </tr>
                 <tr>
-                    <th>Report ID</th>
+                    <th>${%reportId}</th>
                     <td>${it.reportId}</td>
                 </tr>
                 <tr>
-                    <th>Vulnerabilities</th>
-                    <td>Total ${it.total}, fixable ${it.fixable}</td>
+                    <th>${%vulnerabilities}</th>
+                    <td>${%vulnerabilitiesValue(it.total, it.fixable)}</td>
                 </tr>
                 <tr>
-                    <th>Duration</th>
-                    <td>${it.durationMillis} ms</td>
+                    <th>${%duration}</th>
+                    <td>${it.durationMillis} ${%durationUnit}</td>
                 </tr>
                 <j:if test="${it.harborArtifactUrl != null and it.harborArtifactUrl != ''}">
                     <tr>
-                        <th>Harbor artifact</th>
+                        <th>${%harborArtifact}</th>
                         <td>
                             <a href="${it.harborArtifactUrl}" target="_blank" rel="noopener noreferrer">
                                 ${it.harborArtifactUrl}
@@ -64,19 +64,19 @@
                 </j:if>
                 <j:if test="${it.message != null and it.message != ''}">
                     <tr>
-                        <th>Message</th>
+                        <th>${%message}</th>
                         <td>${it.message}</td>
                     </tr>
                 </j:if>
                 </tbody>
             </table>
 
-            <h3>Severity summary</h3>
+            <h3>${%severitySummary}</h3>
             <table class="jenkins-table">
                 <thead>
                 <tr>
-                    <th>Severity</th>
-                    <th>Count</th>
+                    <th>${%severity}</th>
+                    <th>${%count}</th>
                 </tr>
                 </thead>
                 <tbody>
@@ -89,25 +89,25 @@
                 </tbody>
             </table>
 
-            <h3>Findings</h3>
+            <h3>${%findings}</h3>
             <j:choose>
                 <j:when test="${it.findings.isEmpty()}">
-                    <p>No vulnerability details were stored for this scan.</p>
+                    <p>${%noFindings}</p>
                 </j:when>
                 <j:otherwise>
                     <p>
-                        Showing ${it.findings.size()} finding(s).
-                        <j:if test="${it.findingsTruncated}">Details were truncated to the configured limit.</j:if>
+                        ${%showingFindings(it.findings.size())}
+                        <j:if test="${it.findingsTruncated}">${%findingsTruncated}</j:if>
                     </p>
                     <table class="jenkins-table">
                         <thead>
                         <tr>
-                            <th>ID</th>
-                            <th>Severity</th>
-                            <th>Package</th>
-                            <th>Installed</th>
-                            <th>Fixed in</th>
-                            <th>Description</th>
+                            <th>${%id}</th>
+                            <th>${%severity}</th>
+                            <th>${%packageName}</th>
+                            <th>${%installed}</th>
+                            <th>${%fixedIn}</th>
+                            <th>${%description}</th>
                         </tr>
                         </thead>
                         <tbody>
@@ -126,10 +126,10 @@
                 </j:otherwise>
             </j:choose>
             <p>
-                Machine-readable:
-                <a href="api/json">JSON API</a>,
-                <a href="json">JSON report</a>,
-                <a href="sarif">SARIF 2.1.0</a>.
+                ${%machineReadable}
+                <a href="api/json">${%jsonApi}</a>,
+                <a href="json">${%jsonReport}</a>,
+                <a href="sarif">${%sarifReport}</a>.
             </p>
         </j:if>
             </div>

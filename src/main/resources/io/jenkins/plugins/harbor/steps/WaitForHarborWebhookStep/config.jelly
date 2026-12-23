@@ -1,29 +1,29 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form" xmlns:c="/lib/credentials">
-    <f:entry title="${%Choose Harbor Server}" field="server">
+    <f:entry title="${%chooseHarborServer}" field="server">
         <f:select/>
     </f:entry>
-    <f:entry title="${%Harbor connection credentials}" field="credentialsId">
+    <f:entry title="${%harborConnectionCredentials}" field="credentialsId">
         <c:select/>
     </f:entry>
-    <f:entry title="${%Full Image Name}" field="fullImageName">
+    <f:entry title="${%fullImageName}" field="fullImageName">
         <f:textbox/>
     </f:entry>
-    <f:entry title="${%Image Digest}" field="imageDigest">
+    <f:entry title="${%imageDigest}" field="imageDigest">
         <f:textbox/>
     </f:entry>
-    <f:entry title="${%Choose Severity}" field="severity">
+    <f:entry title="${%chooseSeverity}" field="severity">
         <f:select/>
     </f:entry>
     <f:advanced>
-        <f:entry title="${%Timeout}" field="timeout">
-            <f:textbox placeholder="global default (1h)"/>
+        <f:entry title="${%timeout}" field="timeout">
+            <f:textbox placeholder="${%timeoutPlaceholder}"/>
         </f:entry>
-        <f:entry title="${%Poll Interval}" field="pollInterval">
-            <f:textbox placeholder="global default (30s)"/>
+        <f:entry title="${%pollInterval}" field="pollInterval">
+            <f:textbox placeholder="${%pollIntervalPlaceholder}"/>
         </f:entry>
-        <f:entry title="${%Abort Pipeline}" field="abortPipeline">
+        <f:entry title="${%abortPipeline}" field="abortPipeline">
             <f:checkbox default="true"/>
         </f:entry>
     </f:advanced>

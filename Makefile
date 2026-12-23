@@ -269,6 +269,13 @@ e2e-run: ## Trigger the failure-path and success-path sample pipelines
 e2e-status: ## Show the last build result of both sample jobs
 	@$(LOCAL_E2E) status
 
+.PHONY: e2e-down
+e2e-down: ## Stop the local E2E environment (Harbor and Jenkins runtime; keeps data/images)
+	@-$(MAKE) jenkins-stop
+	@-docker network disconnect $(E2E_NETWORK) nginx >/dev/null 2>&1 || true
+	@-docker network rm $(E2E_NETWORK) >/dev/null 2>&1 || true
+	@-$(MAKE) harbor-stop
+
 .PHONY: e2e-reset
 e2e-reset: ## Stop and remove Harbor and the e2e Jenkins state (keeps the installer)
 	@-$(MAKE) harbor-destroy

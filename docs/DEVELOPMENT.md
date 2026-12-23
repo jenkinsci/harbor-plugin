@@ -94,6 +94,7 @@ idempotent and safe to rerun after `make clean-env` or `make distclean`:
 
 ```bash
 make e2e-up       # one command: build HPI/image, ensure Harbor + CA trust, start Jenkins, wire, configure
+make e2e-down     # stop the local E2E runtime (Harbor + Jenkins; keeps data and images)
 make e2e-run      # trigger the e2e and e2e-success sample pipelines
 make e2e-status   # show the last build result for both jobs
 make e2e-reset    # stop/remove Harbor and e2e Jenkins state

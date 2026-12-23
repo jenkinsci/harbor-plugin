@@ -79,7 +79,8 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     private boolean vulnerabilityAdditionAvailable;
     private boolean missingScanOverviewLogged;
     private transient ScheduledFuture<?> timeoutFuture;
-    private transient ScheduledFuture<?> pollFuture;
+    private transient PollScheduler.Handle pollFuture;
+    private transient volatile boolean stopped;
 
     public WaitForHarborWebhookExecution(StepContext context, WaitForHarborWebhookStep waitForHarborWebhookStep) {
         super(context);
@@ -408,7 +409,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
 
     private void complete(Object successValue, Throwable failure, ScanReport report) {
         synchronized (this) {
-            if (completed) {
+            if (completed || stopped) {
                 return;
             }
             completed = true;
@@ -548,7 +549,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             return;
         }
         synchronized (this) {
-            if (completed || !waiting) {
+            if (completed || stopped || !waiting) {
                 return;
             }
         }
@@ -556,9 +557,9 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     }
 
     private void cancelPoll() {
-        ScheduledFuture<?> future = pollFuture;
+        PollScheduler.Handle future = pollFuture;
         if (future != null) {
-            future.cancel(false);
+            future.cancel();
             pollFuture = null;
         }
     }
@@ -585,10 +586,24 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         if (done || isCompleted()) {
             return;
         }
-        synchronized (this) {
-            if (!completed && waiting) {
-                schedulePoll();
+        try {
+            synchronized (this) {
+                if (!completed && !stopped && waiting) {
+                    schedulePoll();
+                }
             }
+        } catch (RuntimeException e) {
+            String message = "Failed to schedule Harbor scan poll: " + describe(e);
+            logger.log(Level.WARNING, message, e);
+            complete(
+                    null,
+                    new AbortException(message),
+                    buildReport(
+                            null,
+                            new HarborScanService.FindingResult(Collections.emptyList(), false),
+                            ReportDecision.ERROR,
+                            true,
+                            message));
         }
     }
 
@@ -645,6 +660,10 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
 
     @Override
     public void stop(@NonNull Throwable cause) throws Exception {
+        synchronized (this) {
+            stopped = true;
+            waiting = false;
+        }
         cancelTimeout();
         cancelPoll();
         endPauseIfNeeded();
@@ -723,7 +742,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     }
 
     private synchronized boolean isCompleted() {
-        return completed;
+        return completed || stopped;
     }
 
     private void writeLog(String msg, Object... args) {

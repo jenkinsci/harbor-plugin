@@ -2,7 +2,7 @@
 
 [![Jenkins Plugin](https://img.shields.io/jenkins/plugin/v/harbor?label=plugin%20version)](https://plugins.jenkins.io/harbor/)
 [![Jenkins Plugin Installs](https://img.shields.io/jenkins/plugin/i/harbor?color=blue)](https://plugins.jenkins.io/harbor/)
-[![Build Status](https://ci.jenkins.io/job/Plugins/job/harbor-plugin/job/master/badge/icon)](https://ci.jenkins.io/job/Plugins/job/harbor-plugin/job/master/)
+[![Build Status](https://ci.jenkins.io/buildStatus/icon?job=Plugins%2Fharbor-plugin%2Fmaster)](https://ci.jenkins.io/job/Plugins/job/harbor-plugin/job/master/)
 [![Jenkins](https://img.shields.io/badge/Jenkins-2.580.3%2B-blue)](https://www.jenkins.io/)
 [![License](https://img.shields.io/github/license/jenkinsci/harbor-plugin)](LICENSE.md)
 

@@ -25,8 +25,8 @@
                     </j:when>
                     <j:otherwise>
                         Webhook authentication is recommended for Internet-facing or shared Jenkins
-                        installations, but optional. Keep it disabled only for trusted networks; see the
-                        Webhook Secret help on each Harbor server for the setup path.
+                        installations, but optional. Enable it after assessing deployment exposure; see
+                        the Webhook Secret help on each Harbor server for the setup path.
                     </j:otherwise>
                 </j:choose>
             </div>

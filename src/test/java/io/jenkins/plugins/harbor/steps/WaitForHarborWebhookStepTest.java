@@ -329,8 +329,14 @@ public class WaitForHarborWebhookStepTest {
         assertEquals(
                 HttpURLConnection.HTTP_UNAUTHORIZED,
                 postWebhookResponseCode(fixture, "Authorization", "Bearer missing-secret"));
-        // Clean up the paused build so the JenkinsRule teardown does not hang.
-        runFuture.cancel(true);
+        // Abort the paused build and wait for it to finish so JenkinsRule teardown is clean.
+        WorkflowRun running = job.getLastBuild();
+        assertNotNull(running);
+        assertNotNull(running.getExecutor());
+        running.getExecutor().interrupt(hudson.model.Result.ABORTED);
+        WorkflowRun run = runFuture.get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.ABORTED, run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
     }
 
     @Test

@@ -271,6 +271,10 @@ scan is still pending the pipeline pauses and waits for Harbor to deliver a
 5. Set the **Auth Header** to `Bearer <secret>` where `<secret>` is the value of the Jenkins
    Secret text credential selected as **Webhook Secret** on the Harbor server configuration.
 
+Webhook authentication is recommended but optional: leave **Require webhook secret** disabled only
+for trusted enterprise networks; enable it for Internet-facing or shared Jenkins installations once
+each Harbor server has a Webhook Secret credential configured.
+
 The plugin accepts the shared secret in either the `Authorization` header (with or without a
 `Bearer ` prefix) or the `X-Harbor-Webhook-Token` header. Secrets are compared using
 constant-time hashing and are never logged.

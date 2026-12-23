@@ -87,6 +87,36 @@ dependency repository (`~/.m2/repository`) so `JenkinsRule` can locate the Jenki
    - credential ID `harbor_credentials`,
    - Harbor server name `Harbor Example`.
 
+## Local E2E environment (Makefile)
+
+For a repeatable local Harbor + Jenkins environment, use the Makefile targets. The bootstrap is
+idempotent and safe to rerun after `make clean-env` or `make distclean`:
+
+```bash
+make e2e-up       # one command: build HPI/image, ensure Harbor + CA trust, start Jenkins, wire, configure
+make e2e-run      # trigger the e2e and e2e-success sample pipelines
+make e2e-status   # show the last build result for both jobs
+make e2e-reset    # stop/remove Harbor and e2e Jenkins state
+make distclean    # remove build output, images, network, and Harbor containers/volumes (keeps ~/harbor installer)
+```
+
+`make e2e-up` runs the steps in dependency order:
+
+1. Build the plugin HPI and the `harbor-e2e-jenkins` Docker image.
+2. Ensure Harbor is installed and running, with the self-signed certificate in
+   `$(HARBOR_HOME)/harbor.crt` synced to Colima's
+   `/etc/docker/certs.d/harbor.example.com/ca.crt` and `/usr/local/share/ca-certificates/harbor.crt`
+   (followed by `update-ca-certificates`). If the certificate changes, the target restarts the
+   Colima Docker daemon automatically and restores Harbor; the certificate is preserved across
+   reinstalls.
+3. Create the `harbor-e2e` network, start a fresh Jenkins container, and attach Harbor's nginx and
+   Jenkins to the networks used for registry DNS and webhook delivery.
+4. Create the Harbor project/webhook and configure Jenkins credentials, server, and jobs.
+
+`harbor-install` skips downloading/extracting/reinstalling when the requested Harbor version is
+already installed and preserves existing certificates and data. `jenkins-build` is only required
+after plugin code changes; `e2e-up` runs it for you.
+
 ## Disposable Harbor with Docker
 
 A quick local Harbor for pipeline testing:

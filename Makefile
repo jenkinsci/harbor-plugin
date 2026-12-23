@@ -33,7 +33,7 @@ LOCAL_E2E := src/test/pipeline/local-e2e.sh
 HARBOR_TGZ := $(HARBOR_HOME)/harbor-offline-installer-$(HARBOR_VERSION).tgz
 HARBOR_RELEASE_URL := https://github.com/goharbor/harbor/releases/download/$(HARBOR_VERSION)/harbor-offline-installer-$(HARBOR_VERSION).tgz
 
-export HARBOR_HOST HARBOR_URL HARBOR_PROJECT HARBOR_ADMIN_PASSWORD
+export HARBOR_VERSION HARBOR_HOME HARBOR_LOCAL_URL HARBOR_HOST HARBOR_URL HARBOR_PROJECT HARBOR_ADMIN_PASSWORD
 export E2E_WEBHOOK_SECRET E2E_NETWORK JENKINS_NAME JENKINS_URL
 
 .PHONY: help
@@ -66,26 +66,68 @@ verify: require-jdk21 ## Full verification (tests, Spotless, SpotBugs)
 
 # ---------- local Harbor ----------
 
+.PHONY: harbor-cert
+harbor-cert: ## Generate the self-signed Harbor certificate if missing
+	@mkdir -p "$(HARBOR_HOME)"
+	@if [ ! -f "$(HARBOR_HOME)/harbor.crt" ] || [ ! -f "$(HARBOR_HOME)/harbor.key" ]; then \
+	  echo "Generating self-signed certificate for $(HARBOR_HOST) ..."; \
+	  cd "$(HARBOR_HOME)" && openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+	    -keyout harbor.key -out harbor.crt -subj "/CN=$(HARBOR_HOST)" \
+	    -addext "subjectAltName=DNS:$(HARBOR_HOST)"; \
+	fi
+
+.PHONY: harbor-trust-ca
+harbor-trust-ca: harbor-cert ## Ensure the Colima Docker daemon trusts the Harbor certificate
+	@HARBOR_CA_FILE="$(HARBOR_HOME)/harbor.crt" $(LOCAL_E2E) trust-ca
+	@if docker inspect harbor-core >/dev/null 2>&1; then \
+	  $(MAKE) --no-print-directory harbor-start; \
+	fi
+
+.PHONY: harbor-wait
+harbor-wait: ## Wait for the local Harbor API to report healthy
+	@printf 'Waiting for Harbor at %s ... ' "$(HARBOR_LOCAL_URL)"
+	@i=0; while [ $$i -lt 60 ]; do \
+	  if curl -skf "$(HARBOR_LOCAL_URL)/api/v2.0/health" 2>/dev/null | grep -q '"status":"healthy"'; then \
+	    printf 'ready\n'; exit 0; \
+	  fi; \
+	  sleep 2; \
+	  i=$$((i + 1)); \
+	done; \
+	printf 'timed out\n'; exit 1
+
 .PHONY: harbor-install
-harbor-install: ## Download and install the pinned offline Harbor with Trivy
+harbor-install: ## Download, install, and start pinned Harbor (idempotent; preserves cert/data)
 	@mkdir -p "$(HARBOR_HOME)"
 	@if [ ! -f "$(HARBOR_TGZ)" ]; then \
 	  echo "Downloading $(HARBOR_RELEASE_URL)"; \
 	  curl -fsSL -o "$(HARBOR_TGZ).part" "$(HARBOR_RELEASE_URL)" && \
 	    mv "$(HARBOR_TGZ).part" "$(HARBOR_TGZ)"; \
 	fi
-	tar xzf "$(HARBOR_TGZ)" -C "$(HARBOR_HOME)"
+	@if [ ! -f "$(HARBOR_HOME)/harbor.yml.tmpl" ] || \
+	    ! grep -q "goharbor/harbor-core:$(HARBOR_VERSION)" "$(HARBOR_HOME)/docker-compose.yml" 2>/dev/null; then \
+	  echo "Extracting Harbor $(HARBOR_VERSION) offline installer ..."; \
+	  tar xzf "$(HARBOR_TGZ)" -C "$(HARBOR_HOME)"; \
+	fi
 	@test -f "$(HARBOR_HOME)/harbor.yml.tmpl" || { echo "extraction failed"; exit 1; }
-	@cd "$(HARBOR_HOME)" && openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
-	  -keyout harbor.key -out harbor.crt -subj "/CN=$(HARBOR_HOST)" \
-	  -addext "subjectAltName=DNS:$(HARBOR_HOST)"
-	@sed -e "s|^hostname:.*|hostname: $(HARBOR_HOST)|" \
-	  -e 's|^\([[:space:]]*\)certificate:.*|\1certificate: $(HARBOR_HOME)/harbor.crt|' \
-	  -e 's|^\([[:space:]]*\)private_key:.*|\1private_key: $(HARBOR_HOME)/harbor.key|' \
-	  -e 's|^\([[:space:]]*\)allow_private_network_access:.*|\1allow_private_network_access: true|' \
-	  "$(HARBOR_HOME)/harbor.yml.tmpl" > "$(HARBOR_HOME)/harbor.yml"
-	cd "$(HARBOR_HOME)" && ./install.sh --with-trivy
-	@echo "Harbor installed: $(HARBOR_URL)"
+	@$(MAKE) --no-print-directory harbor-trust-ca
+	@if [ ! -f "$(HARBOR_HOME)/harbor.yml" ] || \
+	    ! grep -q "goharbor/harbor-core:$(HARBOR_VERSION)" "$(HARBOR_HOME)/docker-compose.yml" 2>/dev/null; then \
+	  sed -e "s|^hostname:.*|hostname: $(HARBOR_HOST)|" \
+	    -e 's|^\([[:space:]]*\)certificate:.*|\1certificate: $(HARBOR_HOME)/harbor.crt|' \
+	    -e 's|^\([[:space:]]*\)private_key:.*|\1private_key: $(HARBOR_HOME)/harbor.key|' \
+	    -e 's|^\([[:space:]]*\)allow_private_network_access:.*|\1allow_private_network_access: true|' \
+	    "$(HARBOR_HOME)/harbor.yml.tmpl" > "$(HARBOR_HOME)/harbor.yml"; \
+	fi
+	@if [ -f "$(HARBOR_HOME)/docker-compose.yml" ] && \
+	    grep -q "goharbor/harbor-core:$(HARBOR_VERSION)" "$(HARBOR_HOME)/docker-compose.yml"; then \
+	  echo "Harbor $(HARBOR_VERSION) already installed; ensuring it is running ..."; \
+	  $(MAKE) --no-print-directory harbor-start; \
+	else \
+	  echo "Installing Harbor $(HARBOR_VERSION) ..."; \
+	  cd "$(HARBOR_HOME)" && ./install.sh --with-trivy; \
+	  $(MAKE) --no-print-directory harbor-wait; \
+	fi
+	@echo "Harbor ready: $(HARBOR_URL)"
 
 # The Harbor compose project may live on the host ($(HARBOR_HOME)) or inside the
 # Docker VM (e.g. colima, where install.sh ran as root under /root/harbor).
@@ -112,8 +154,9 @@ endif
 endif
 
 .PHONY: harbor-start
-harbor-start: ## Start the local Harbor stack
+harbor-start: ## Start the local Harbor stack and wait until it is healthy
 	$(HARBOR_COMPOSE) up -d
+	@$(MAKE) --no-print-directory harbor-wait
 
 .PHONY: harbor-stop
 harbor-stop: ## Stop the local Harbor stack (keeps volumes)
@@ -136,6 +179,9 @@ jenkins-build: build ## Rebuild the e2e Jenkins image from the freshly built HPI
 
 .PHONY: jenkins-start
 jenkins-start: ## Create and start the e2e Jenkins container (fresh, empty JENKINS_HOME)
+	@docker image inspect $(JENKINS_IMAGE) >/dev/null 2>&1 || { \
+	  echo "Missing Docker image $(JENKINS_IMAGE); run 'make e2e-up' (or 'make jenkins-build') first"; exit 1; \
+	}
 	@docker rm -f $(JENKINS_NAME) >/dev/null 2>&1 || true
 	@rm -rf "$(JENKINS_HOME_DIR)"
 	@mkdir -p "$(JENKINS_HOME_DIR)"
@@ -188,8 +234,17 @@ wire: ## Attach Harbor nginx to the e2e network and Jenkins to the Harbor networ
 e2e-configure: ## Configure credentials, Harbor server, and pipeline jobs
 	@$(LOCAL_E2E) configure
 
+.PHONY: e2e-up
+e2e-up: ## One-command idempotent local E2E bootstrap (image, Harbor/CA, Jenkins, wiring)
+	@$(MAKE) --no-print-directory jenkins-build
+	@$(MAKE) --no-print-directory e2e-setup
+
 .PHONY: e2e-setup
-e2e-setup: jenkins-start wire ## Full local setup: Jenkins, network, Harbor project and webhook
+e2e-setup: ## Full local setup: Harbor, network, Jenkins, wiring, Harbor project/webhook, jobs
+	@$(MAKE) --no-print-directory harbor-install
+	@$(MAKE) --no-print-directory network
+	@$(MAKE) --no-print-directory jenkins-start
+	@$(MAKE) --no-print-directory wire
 	@echo "Configuring Harbor project, webhook, and Jenkins jobs ..."
 	@$(LOCAL_E2E) setup >/dev/null
 	@$(LOCAL_E2E) configure >/dev/null
@@ -215,14 +270,16 @@ e2e-status: ## Show the last build result of both sample jobs
 	@$(LOCAL_E2E) status
 
 .PHONY: e2e-reset
-e2e-reset: ## Destroy Harbor volumes and the e2e JENKINS_HOME
+e2e-reset: ## Stop and remove Harbor and the e2e Jenkins state (keeps the installer)
 	@-$(MAKE) harbor-destroy
-	@-$(MAKE) jenkins-reset
-	@echo "Run 'make e2e-setup' after restarting Harbor"
+	@-$(MAKE) jenkins-stop
+	@-rm -rf "$(JENKINS_HOME_DIR)"
+	@echo "Run 'make e2e-up' to rebuild the environment."
 
 .PHONY: clean-env
 clean-env: ## Remove e2e containers, images, and the e2e network (keeps all data)
 	@-$(MAKE) jenkins-stop
+	@-docker network disconnect $(E2E_NETWORK) nginx >/dev/null 2>&1 || true
 	@-docker network rm $(E2E_NETWORK) >/dev/null 2>&1 || true
 	@-docker rmi $(JENKINS_IMAGE) >/dev/null 2>&1 || true
 
@@ -233,4 +290,4 @@ clean: ## Remove Maven build output (target/)
 .PHONY: distclean
 distclean: clean-env clean harbor-destroy ## Full reset: containers, images, network, Harbor volumes, and build output
 	@-rm -rf "$(JENKINS_HOME_DIR)"
-	@echo "Kept the downloaded Harbor installer under $(HARBOR_HOME); run 'make e2e-reset' afterwards to rebuild the environment."
+	@echo "Kept the downloaded Harbor installer under $(HARBOR_HOME); run 'make e2e-up' afterwards to rebuild the environment."

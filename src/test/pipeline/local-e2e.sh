@@ -44,11 +44,59 @@ network)
     docker network create "${E2E_NETWORK}" >/dev/null 2>&1 || true
     ;;
 wire)
-    docker network connect --alias "${HARBOR_HOST}" "${E2E_NETWORK}" nginx 2>/dev/null || true
+    docker network disconnect "${E2E_NETWORK}" nginx >/dev/null 2>&1 || true
+    docker network connect --alias "${HARBOR_HOST}" "${E2E_NETWORK}" nginx
     net=$(harbor_core_network || true)
     if [ -n "${net}" ]; then
-        docker network connect --alias jenkins-e2e "${net}" "${JENKINS_NAME}" 2>/dev/null || true
+        docker network disconnect "${net}" "${JENKINS_NAME}" >/dev/null 2>&1 || true
+        docker network connect --alias jenkins-e2e "${net}" "${JENKINS_NAME}"
     fi
+    ;;
+trust-ca)
+    cert_file=${HARBOR_CA_FILE:-${HARBOR_HOME:-$HOME/harbor}/harbor.crt}
+    if [ ! -r "${cert_file}" ]; then
+        echo "Harbor CA certificate not found: ${cert_file}" >&2
+        exit 1
+    fi
+    context=$(docker context show 2>/dev/null || true)
+    if [ "${context}" != "colima" ]; then
+        echo "Automatic Harbor CA trust is only implemented for the colima Docker context (current: ${context:-unknown})" >&2
+        exit 1
+    fi
+    certs_dir="/etc/docker/certs.d/${HARBOR_HOST}"
+    target="${certs_dir}/ca.crt"
+    system_target="/usr/local/share/ca-certificates/harbor.crt"
+    desired=$(cat "${cert_file}")
+    changed=false
+    current=$(colima ssh -- sudo cat "${target}" 2>/dev/null || true)
+    if [ "${current}" != "${desired}" ]; then
+        colima ssh -- sudo sh -c "mkdir -p '${certs_dir}' && cat > '${target}'" < "${cert_file}"
+        changed=true
+    fi
+    current=$(colima ssh -- sudo cat "${system_target}" 2>/dev/null || true)
+    if [ "${current}" != "${desired}" ]; then
+        colima ssh -- sudo sh -c "mkdir -p /usr/local/share/ca-certificates && cat > '${system_target}'" \
+            < "${cert_file}"
+        colima ssh -- sudo update-ca-certificates >/dev/null
+        changed=true
+    fi
+    if [ "${changed}" = false ]; then
+        echo "Harbor CA certificate already trusted by Colima Docker daemon."
+        exit 0
+    fi
+    echo "Updated Colima Docker CA trust for ${HARBOR_HOST}; restarting Docker daemon ..."
+    colima ssh -- sudo systemctl restart docker
+    i=0
+    while [ "${i}" -lt 60 ]; do
+        if docker info >/dev/null 2>&1; then
+            echo "Colima Docker daemon is ready."
+            exit 0
+        fi
+        sleep 2
+        i=$((i + 1))
+    done
+    echo "Colima Docker daemon did not become ready after restart" >&2
+    exit 1
     ;;
 configure)
     pass=$(jenkins_pass)
@@ -108,7 +156,7 @@ trigger)
     done
     ;;
 *)
-    echo "usage: $0 {network|wire|configure|setup|status}" >&2
+    echo "usage: $0 {network|wire|trust-ca|configure|setup|status}" >&2
     exit 2
     ;;
 esac

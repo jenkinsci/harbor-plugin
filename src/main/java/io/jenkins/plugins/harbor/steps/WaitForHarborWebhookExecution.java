@@ -63,6 +63,7 @@ import org.jenkinsci.plugins.workflow.support.actions.PauseAction;
 public class WaitForHarborWebhookExecution extends StepExecution implements Consumer<HarborWebhookEvent> {
     private static final long serialVersionUID = 1L;
     private static final Logger logger = Logger.getLogger(WaitForHarborWebhookExecution.class.getName());
+    private static final long WEBHOOK_RETRY_DELAY_MILLIS = 250L;
 
     private final WaitForHarborWebhookStep waitForHarborWebhookStep;
     private ExecutableImage image;
@@ -81,6 +82,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     private boolean missingScanOverviewLogged;
     private transient ScheduledFuture<?> timeoutFuture;
     private transient PollScheduler.Handle pollFuture;
+    private transient ScheduledFuture<?> webhookRetryFuture;
     private transient volatile boolean stopped;
 
     public WaitForHarborWebhookExecution(StepContext context, WaitForHarborWebhookStep waitForHarborWebhookStep) {
@@ -424,6 +426,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         }
         cancelTimeout();
         cancelPoll();
+        cancelWebhookRetry();
         HarborWebHookAction action = HarborWebHookAction.get();
         if (action != null) {
             action.removeListener(this);
@@ -579,6 +582,16 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         }
     }
 
+    private void cancelWebhookRetry() {
+        synchronized (this) {
+            ScheduledFuture<?> future = webhookRetryFuture;
+            if (future != null) {
+                future.cancel(false);
+                webhookRetryFuture = null;
+            }
+        }
+    }
+
     private void onPoll() {
         if (isCompleted()) {
             return;
@@ -597,6 +610,21 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                     "Harbor scan poll failed for " + (image == null ? "<unknown>" : image.getImageName()),
                     e);
             done = false;
+        }
+        if (!done && !isCompleted()) {
+            // A webhook event may have been cached while async dispatch was saturated or missed.
+            HarborWebhookEvent cached = cachedWebhookEvent();
+            if (cached != null) {
+                try {
+                    done = handleWebhookEvent(cached);
+                } catch (RuntimeException e) {
+                    logger.log(
+                            Level.FINE,
+                            "Harbor cached webhook handling failed for "
+                                    + (image == null ? "<unknown>" : image.getImageName()),
+                            e);
+                }
+            }
         }
         if (done || isCompleted()) {
             return;
@@ -681,6 +709,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         }
         cancelTimeout();
         cancelPoll();
+        cancelWebhookRetry();
         endPauseIfNeeded();
         HarborWebHookAction action = HarborWebHookAction.get();
         if (action != null) {
@@ -750,8 +779,37 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         if (WebhookEventExecutor.execute(() -> handleWebhookEventAsync(harborWebhookEvent))) {
             logger.info("Handling Harbor webhook event for " + harborWebhookEvent.getImageName());
         } else {
-            logger.fine("Deferring Harbor webhook event handling until the next poll for "
+            logger.fine("Deferring Harbor webhook event handling until the executor has capacity for "
                     + harborWebhookEvent.getImageName());
+            scheduleWebhookRetry();
+        }
+    }
+
+    private void scheduleWebhookRetry() {
+        synchronized (this) {
+            if (completed || stopped || !waiting) {
+                return;
+            }
+            if (webhookRetryFuture != null && !webhookRetryFuture.isDone()) {
+                return;
+            }
+            webhookRetryFuture = TimeoutScheduler.schedule(this::retryCachedWebhook, WEBHOOK_RETRY_DELAY_MILLIS);
+        }
+    }
+
+    private void retryCachedWebhook() {
+        synchronized (this) {
+            webhookRetryFuture = null;
+            if (completed || stopped || !waiting) {
+                return;
+            }
+        }
+        HarborWebhookEvent cached = cachedWebhookEvent();
+        if (cached == null) {
+            return;
+        }
+        if (!WebhookEventExecutor.execute(() -> handleWebhookEventAsync(cached))) {
+            scheduleWebhookRetry();
         }
     }
 

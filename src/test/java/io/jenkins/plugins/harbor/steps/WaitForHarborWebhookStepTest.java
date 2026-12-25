@@ -12,6 +12,7 @@ import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
 import hudson.util.Secret;
 import io.jenkins.plugins.harbor.action.HarborScanReportAction;
 import io.jenkins.plugins.harbor.action.HarborWebHookAction;
+import io.jenkins.plugins.harbor.action.HarborWebhookEvent;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import io.jenkins.plugins.harbor.configuration.HarborServer;
@@ -789,6 +790,35 @@ public class WaitForHarborWebhookStepTest {
         HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
         assertNotNull(action);
         assertEquals("Critical", action.getSeverity());
+    }
+
+    @Test
+    public void pollConsumesCachedWebhookEventWhenAsyncDispatchWasMissed() throws Exception {
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse()
+                        .setResponseCode(200)
+                        .setBody(artifactResponse("Running", "None"))
+                        .addHeader("Content-Type", "application/json");
+            }
+        });
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "10s", null, "200ms", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        waitForLog(job, "Waiting for Harbor scan result", 10_000L);
+
+        io.jenkins.plugins.harbor.action.model.WebhookEventPayload payload =
+                io.jenkins.plugins.harbor.util.JsonParser.toJava(
+                        readFixture("webhook-scanning-completed.json"),
+                        io.jenkins.plugins.harbor.action.model.WebhookEventPayload.class);
+        HarborWebHookAction.getEventCache().put(DIGEST, new HarborWebhookEvent(payload));
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("scan completed. Severity is High", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
     }
 
     @Test

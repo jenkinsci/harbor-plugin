@@ -1,9 +1,10 @@
 package io.jenkins.plugins.harbor.client.models;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Artifact
@@ -25,18 +26,12 @@ public class Artifact {
     private Date pushTime;
     private Date pullTime;
     private HashMap<String, Object> extraAttrs;
-    private String annotations;
-    private String references;
-
-    @JsonIgnore
-    private String tags;
-
+    private Map<String, Object> annotations;
+    private List<Map<String, Object>> references;
+    private List<Tag> tags;
     private HashMap<String, AdditionLink> additionLinks;
-
-    private String labels;
-
-    @SuppressWarnings("lgtm[jenkins/plaintext-storage]")
-    private String accessories;
+    private List<Label> labels;
+    private List<Map<String, Object>> accessories;
 
     private HashMap<String, NativeReportSummary> scanOverview;
 
@@ -66,11 +61,11 @@ public class Artifact {
         this.pushTime = pushTime;
     }
 
-    public String getTags() {
+    public List<Tag> getTags() {
         return tags;
     }
 
-    public void setTags(String tags) {
+    public void setTags(List<Tag> tags) {
         this.tags = tags;
     }
 
@@ -92,27 +87,27 @@ public class Artifact {
         this.pullTime = pullTime;
     }
 
-    public String getLabels() {
+    public List<Label> getLabels() {
         return labels;
     }
 
-    public void setLabels(String labels) {
+    public void setLabels(List<Label> labels) {
         this.labels = labels;
     }
 
-    public String getAccessories() {
+    public List<Map<String, Object>> getAccessories() {
         return accessories;
     }
 
-    public void setAccessories(String accessories) {
+    public void setAccessories(List<Map<String, Object>> accessories) {
         this.accessories = accessories;
     }
 
-    public String getReferences() {
+    public List<Map<String, Object>> getReferences() {
         return references;
     }
 
-    public void setReferences(String references) {
+    public void setReferences(List<Map<String, Object>> references) {
         this.references = references;
     }
 
@@ -184,11 +179,11 @@ public class Artifact {
         this.type = type;
     }
 
-    public String getAnnotations() {
+    public Map<String, Object> getAnnotations() {
         return annotations;
     }
 
-    public void setAnnotations(String annotations) {
+    public void setAnnotations(Map<String, Object> annotations) {
         this.annotations = annotations;
     }
 

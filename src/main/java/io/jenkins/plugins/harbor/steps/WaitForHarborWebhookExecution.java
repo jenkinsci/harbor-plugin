@@ -792,9 +792,9 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             if (completed || stopped || !waiting) {
                 return;
             }
-            if (pendingWebhookRetry == null) {
-                pendingWebhookRetry = event;
-            }
+            // Always keep the latest rejected event so a newer terminal webhook is not masked by
+            // an older one while the executor is saturated.
+            pendingWebhookRetry = event;
             if (webhookRetryFuture != null && !webhookRetryFuture.isDone()) {
                 return;
             }

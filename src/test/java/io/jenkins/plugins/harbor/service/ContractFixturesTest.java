@@ -18,6 +18,7 @@ import io.jenkins.plugins.harbor.util.JsonParser;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Scanner;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,25 @@ class ContractFixturesTest {
         assertEquals(5, outcome.getSummary().getCount(Severity.Medium));
         assertEquals(4, outcome.getSummary().getCount(Severity.Low));
         assertEquals("Trivy", outcome.getScannerName());
+        assertEquals("22.04", artifact.getAnnotations().get("org.opencontainers.image.ref.name"));
+        assertEquals("https://example.com/repo", artifact.getAnnotations().get("org.opencontainers.image.source"));
+        assertEquals(1, artifact.getReferences().size());
+        assertEquals(
+                "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                artifact.getReferences().get(0).get("child_digest"));
+        assertEquals(1, artifact.getTags().size());
+        assertEquals("22.04", artifact.getTags().get(0).getName());
+        assertEquals(
+                Instant.parse("2024-12-18T07:28:00Z").toEpochMilli(),
+                artifact.getTags().get(0).getPushTime().getTime());
+        assertEquals(
+                Instant.parse("2024-12-18T07:29:00Z").toEpochMilli(),
+                artifact.getTags().get(0).getPullTime().getTime());
+        assertEquals(1, artifact.getLabels().size());
+        assertEquals("production", artifact.getLabels().get(0).getName());
+        assertEquals(1, artifact.getAccessories().size());
+        assertEquals(
+                "application/vnd.example.sbom", artifact.getAccessories().get(0).get("type"));
     }
 
     @Test

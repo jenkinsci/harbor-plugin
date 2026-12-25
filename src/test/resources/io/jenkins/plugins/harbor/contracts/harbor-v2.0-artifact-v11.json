@@ -4,6 +4,60 @@
   "type": "IMAGE",
   "media_type": "application/vnd.docker.distribution.manifest.v2+json",
   "repository_name": "library/ubuntu",
+  "annotations": {
+    "org.opencontainers.image.ref.name": "22.04",
+    "org.opencontainers.image.source": "https://example.com/repo"
+  },
+  "references": [
+    {
+      "parent_id": 1,
+      "child_id": 2,
+      "child_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "platform": {
+        "architecture": "amd64",
+        "os": "linux"
+      },
+      "urls": ["https://example.com/manifests/amd64"]
+    }
+  ],
+  "tags": [
+    {
+      "id": 10,
+      "repository_id": 1,
+      "artifact_id": 1,
+      "name": "22.04",
+      "push_time": "2024-12-18T07:28:00Z",
+      "pull_time": "2024-12-18T07:29:00Z",
+      "immutable": false,
+      "signed": true
+    }
+  ],
+  "labels": [
+    {
+      "id": 20,
+      "name": "production",
+      "description": "Production images",
+      "color": "#00aaff",
+      "level": "project",
+      "scope": "p",
+      "project_id": 1,
+      "creation_time": "2024-12-01T00:00:00Z",
+      "update_time": "2024-12-01T00:00:00Z",
+      "deleted": false
+    }
+  ],
+  "accessories": [
+    {
+      "id": 30,
+      "artifact_id": 31,
+      "subject_artifact_id": 1,
+      "subject_artifact_digest": "sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6",
+      "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "type": "application/vnd.example.sbom",
+      "size": 512,
+      "artifact_type": "application/vnd.example.sbom"
+    }
+  ],
   "addition_links": {
     "vulnerabilities": {
       "href": "/api/v2.0/projects/library/repositories/ubuntu/artifacts/sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6/additions/vulnerabilities",

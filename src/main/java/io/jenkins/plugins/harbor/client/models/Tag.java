@@ -87,9 +87,9 @@ public class Tag {
 
     public void setPullTime(Date pullTime) {
         if (pullTime != null) {
-            this.pushTime = new Date(pullTime.getTime());
+            this.pullTime = new Date(pullTime.getTime());
         } else {
-            this.pushTime = null;
+            this.pullTime = null;
         }
     }
 

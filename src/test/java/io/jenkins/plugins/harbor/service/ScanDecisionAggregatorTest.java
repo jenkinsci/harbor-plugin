@@ -55,7 +55,7 @@ class ScanDecisionAggregatorTest {
     }
 
     @Test
-    void unknownSeverityOutranksKnownLowerSeverities() {
+    void unknownSeverityOutranksKnownSeverities() {
         ScanOutcome unknown = outcome(ScanStatus.SUCCESS, Severity.Unknown);
         assertEquals(
                 unknown,
@@ -66,6 +66,9 @@ class ScanDecisionAggregatorTest {
         assertEquals(
                 unknown,
                 ScanDecisionAggregator.select(Arrays.asList(outcome(ScanStatus.SUCCESS, Severity.High), unknown)));
+        assertEquals(
+                unknown,
+                ScanDecisionAggregator.select(Arrays.asList(outcome(ScanStatus.SUCCESS, Severity.Critical), unknown)));
     }
 
     @Test

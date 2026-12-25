@@ -1,6 +1,6 @@
 package io.jenkins.plugins.harbor.service;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -13,7 +13,7 @@ public class WebhookRateLimiter {
 
     private final int maxRequests;
     private final long windowMillis;
-    private final Map<String, Window> windows = new HashMap<>();
+    private final Map<String, Window> windows = new LinkedHashMap<>(16, 0.75f, true);
 
     public WebhookRateLimiter(int maxRequests, long windowMillis) {
         this.maxRequests = maxRequests;
@@ -24,21 +24,31 @@ public class WebhookRateLimiter {
         if (maxRequests <= 0) {
             return true;
         }
+
         String key = sourceKey == null || sourceKey.trim().isEmpty() ? "<unknown>" : sourceKey;
-        if (windows.size() >= MAX_TRACKED_KEYS) {
-            pruneExpired(nowMillis);
-            if (windows.size() >= MAX_TRACKED_KEYS) {
-                windows.clear();
-            }
-        }
         Window window = windows.get(key);
-        if (window == null || nowMillis < window.startMillis || nowMillis - window.startMillis >= windowMillis) {
+
+        if (window == null) {
+            if (windows.size() >= MAX_TRACKED_KEYS) {
+                pruneExpired(nowMillis);
+                if (windows.size() >= MAX_TRACKED_KEYS) {
+                    windows.remove(windows.keySet().iterator().next());
+                }
+            }
+
             windows.put(key, new Window(nowMillis, 1));
             return true;
         }
+
+        if (nowMillis < window.startMillis || nowMillis - window.startMillis >= windowMillis) {
+            windows.put(key, new Window(nowMillis, 1));
+            return true;
+        }
+
         if (window.count >= maxRequests) {
             return false;
         }
+
         window.count++;
         return true;
     }

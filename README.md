@@ -298,7 +298,12 @@ constant-time hashing and are never logged.
 - If a configured secret credential cannot be resolved, requests are rejected until the credential
   is fixed.
 - Requests are rate limited per remote host (600 requests/minute by default); exceeding the limit
-  returns HTTP `429`.
+  returns HTTP `429`. The limiter tracks up to 4,096 source keys. When capacity is reached,
+  expired entries are removed first, followed by the least recently used entry if necessary,
+  without resetting other sources' counters.
+  When Jenkins is behind a reverse proxy, requests may share the proxy's remote address and
+  therefore the same rate-limit bucket. The limiter uses the remote host reported by the
+  servlet request and does not independently interpret forwarded IP headers.
 - Malformed or incomplete payloads return HTTP `400`; payloads larger than 1 MiB return HTTP
   `413`. Valid deliveries return HTTP `200`.
 - One webhook endpoint serves all jobs. Events are cached for up to two hours by image digest,

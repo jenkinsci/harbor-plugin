@@ -43,15 +43,32 @@ class ScanDecisionAggregatorTest {
     }
 
     @Test
-    void severityRankFollowsExplicitOrderWithNullFailsSafe() {
+    void severityRankFollowsExplicitOrderWithUnknownAndNullFailingSafe() {
         assertEquals(0, ScanDecisionAggregator.severityRank(Severity.None));
-        assertEquals(1, ScanDecisionAggregator.severityRank(Severity.Unknown));
-        assertEquals(2, ScanDecisionAggregator.severityRank(Severity.Negligible));
-        assertEquals(3, ScanDecisionAggregator.severityRank(Severity.Low));
-        assertEquals(4, ScanDecisionAggregator.severityRank(Severity.Medium));
-        assertEquals(5, ScanDecisionAggregator.severityRank(Severity.High));
-        assertEquals(6, ScanDecisionAggregator.severityRank(Severity.Critical));
+        assertEquals(1, ScanDecisionAggregator.severityRank(Severity.Negligible));
+        assertEquals(2, ScanDecisionAggregator.severityRank(Severity.Low));
+        assertEquals(3, ScanDecisionAggregator.severityRank(Severity.Medium));
+        assertEquals(4, ScanDecisionAggregator.severityRank(Severity.High));
+        assertEquals(5, ScanDecisionAggregator.severityRank(Severity.Critical));
+        assertEquals(Integer.MAX_VALUE, ScanDecisionAggregator.severityRank(Severity.Unknown));
         assertEquals(Integer.MAX_VALUE, ScanDecisionAggregator.severityRank(null));
+    }
+
+    @Test
+    void unknownSeverityOutranksKnownSeverities() {
+        ScanOutcome unknown = outcome(ScanStatus.SUCCESS, Severity.Unknown);
+        assertEquals(
+                unknown,
+                ScanDecisionAggregator.select(Arrays.asList(outcome(ScanStatus.SUCCESS, Severity.Low), unknown)));
+        assertEquals(
+                unknown,
+                ScanDecisionAggregator.select(Arrays.asList(outcome(ScanStatus.SUCCESS, Severity.Medium), unknown)));
+        assertEquals(
+                unknown,
+                ScanDecisionAggregator.select(Arrays.asList(outcome(ScanStatus.SUCCESS, Severity.High), unknown)));
+        assertEquals(
+                unknown,
+                ScanDecisionAggregator.select(Arrays.asList(outcome(ScanStatus.SUCCESS, Severity.Critical), unknown)));
     }
 
     @Test

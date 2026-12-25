@@ -359,7 +359,8 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             }
             String message = "Trivy analysis '" + image.getImageName() + "' failed: "
                     + outcome.getScanStatus().getDisplayValue();
-            complete(
+            return complete(
+                    sourceEvent,
                     null,
                     new AbortException(message),
                     buildReport(
@@ -368,7 +369,6 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                             ReportDecision.ERROR,
                             true,
                             message));
-            return true;
         }
 
         Severity severity = outcome.getSeverity() == null ? Severity.Unknown : outcome.getSeverity();
@@ -383,11 +383,9 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         ScanReport report = buildReport(outcome, findings, decision, risk, null);
         writeLog("%s%n", ScanSummaryFormatter.consoleSummary(report));
         if (decision == ReportDecision.FAILED) {
-            complete(null, new AbortException(ScanSummaryFormatter.failureMessage(report)), report);
-        } else {
-            complete(severity, null, report);
+            return complete(sourceEvent, null, new AbortException(ScanSummaryFormatter.failureMessage(report)), report);
         }
-        return true;
+        return complete(sourceEvent, severity, null, report);
     }
 
     private HarborScanService.FindingResult fetchFindings() {
@@ -430,12 +428,32 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     }
 
     private void complete(Object successValue, Throwable failure, ScanReport report) {
-        synchronized (this) {
-            if (completed || stopped) {
-                return;
+        complete(null, successValue, failure, report);
+    }
+
+    /**
+     * Atomically verifies that a webhook-sourced completion is still backed by the latest cached
+     * event before switching the execution to completed. Cache updates and this transition share
+     * {@link HarborWebHookAction#getEventCacheLock()} so a newer event cannot slip between the
+     * check and completion.
+     *
+     * @return {@code false} when the source event was superseded and nothing was completed
+     */
+    private boolean complete(
+            HarborWebhookEvent sourceEvent, Object successValue, Throwable failure, ScanReport report) {
+        synchronized (HarborWebHookAction.getEventCacheLock()) {
+            synchronized (this) {
+                if (completed || stopped) {
+                    return true;
+                }
+                if (sourceEvent != null && !isCurrentWebhookEventLocked(sourceEvent)) {
+                    logger.fine("Discarding superseded Harbor webhook event for "
+                            + (image == null ? "<unknown>" : image.getImageName()));
+                    return false;
+                }
+                completed = true;
+                waiting = false;
             }
-            completed = true;
-            waiting = false;
         }
         cancelTimeout();
         cancelPoll();
@@ -451,6 +469,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         } else {
             getContext().onSuccess(successValue);
         }
+        return true;
     }
 
     private void recordReport(ScanReport report) {
@@ -491,6 +510,15 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         if (event == null || image == null) {
             return false;
         }
+        synchronized (HarborWebHookAction.getEventCacheLock()) {
+            return isCurrentWebhookEventLocked(event);
+        }
+    }
+
+    private boolean isCurrentWebhookEventLocked(HarborWebhookEvent event) {
+        if (event == null || image == null) {
+            return false;
+        }
         HarborWebhookEvent cached = cachedWebhookEvent();
         if (cached != null) {
             return cached == event;
@@ -527,7 +555,8 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             NativeReportSummary summary = ScanOverviewResolver.select(resource.getScanOverview());
             if (summary == null) {
                 String message = "The harbor webhook payload exception, Unable to get scan overview.";
-                complete(
+                return complete(
+                        event,
                         null,
                         new AbortException(message),
                         buildReport(
@@ -536,7 +565,6 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                                 ReportDecision.ERROR,
                                 true,
                                 message));
-                return true;
             }
             outcomes.add(ScanOverviewResolver.toOutcome(summary));
         }

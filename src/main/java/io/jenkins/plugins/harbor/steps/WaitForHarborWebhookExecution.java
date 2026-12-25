@@ -39,6 +39,7 @@ import io.jenkins.plugins.harbor.service.ScanSummaryFormatter;
 import io.jenkins.plugins.harbor.service.SeverityPolicy;
 import io.jenkins.plugins.harbor.service.TimeoutScheduler;
 import io.jenkins.plugins.harbor.service.WaitingPolicyResolver;
+import io.jenkins.plugins.harbor.service.WebhookEventExecutor;
 import io.jenkins.plugins.harbor.service.WebhookEventValidator;
 import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.IOException;
@@ -125,28 +126,34 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             return true;
         }
 
+        if (isCompleted()) {
+            return true;
+        }
+        HarborWebhookEvent cached = cachedWebhookEvent();
+        if (cached != null && handleWebhookEvent(cached)) {
+            return true;
+        }
+        writeLog(
+                "Waiting for Harbor scan result for '%s' (timeout %s, poll interval %s)%n",
+                image.getImageName(),
+                waitingPolicy.getTimeout(),
+                pollIntervalMillis > 0 ? waitingPolicy.getPollInterval() : "disabled");
         synchronized (this) {
-            if (completed) {
+            if (completed || stopped) {
                 return true;
             }
-            HarborWebhookEvent cached = HarborWebHookAction.get().getWebhookEventForDigest(image.getImageDigest());
-            if (cached != null && handleWebhookEventLocked(cached)) {
-                return true;
-            }
-            if (completed) {
-                return true;
-            }
-            writeLog(
-                    "Waiting for Harbor scan result for '%s' (timeout %s, poll interval %s)%n",
-                    image.getImageName(),
-                    waitingPolicy.getTimeout(),
-                    pollIntervalMillis > 0 ? waitingPolicy.getPollInterval() : "disabled");
             requireContext(FlowNode.class).addAction(new PauseAction("Harbor Scanner analysis"));
             paused = true;
             waiting = true;
-            schedulePoll();
-            return false;
         }
+        schedulePoll();
+        // A webhook event may have arrived before waiting became true; accept() leaves it in the
+        // cache for the step to consume. Check once more after publishing the waiting state.
+        cached = cachedWebhookEvent();
+        if (cached != null && handleWebhookEvent(cached)) {
+            return true;
+        }
+        return isCompleted();
     }
 
     private void initialize() throws Exception {
@@ -456,7 +463,15 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         }
     }
 
-    private boolean handleWebhookEventLocked(HarborWebhookEvent event) {
+    private HarborWebhookEvent cachedWebhookEvent() {
+        if (image == null) {
+            return null;
+        }
+        HarborWebHookAction action = HarborWebHookAction.get();
+        return action == null ? null : action.getWebhookEventForDigest(image.getImageDigest());
+    }
+
+    private boolean handleWebhookEvent(HarborWebhookEvent event) {
         if (event == null || image == null) {
             return false;
         }
@@ -692,14 +707,9 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                 }
             }
             if (resumeNeeded && !checkScanStatus() && !isCompleted()) {
-                synchronized (this) {
-                    if (!completed && image != null) {
-                        HarborWebhookEvent cached =
-                                HarborWebHookAction.get().getWebhookEventForDigest(image.getImageDigest());
-                        if (cached != null) {
-                            handleWebhookEventLocked(cached);
-                        }
-                    }
+                HarborWebhookEvent cached = cachedWebhookEvent();
+                if (cached != null) {
+                    handleWebhookEvent(cached);
                 }
                 if (!isCompleted()) {
                     schedulePoll();
@@ -727,17 +737,33 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             logger.fine("Ignoring Harbor webhook event type " + eventType);
             return;
         }
-        logger.info("Handling Harbor webhook event for " + harborWebhookEvent.getImageName());
-        HarborWebHookAction.getEventCache().put(image.getImageDigest(), harborWebhookEvent);
+        if (!validateWebhook(harborWebhookEvent)) {
+            return;
+        }
         synchronized (this) {
-            if (completed) {
+            if (completed || stopped || !waiting) {
+                // start()/onResume() is still checking Harbor and will consume the cached event,
+                // or the execution has already finished.
                 return;
             }
-            if (!waiting) {
-                // start() is still checking Harbor; it will consume the cached event before pausing.
+        }
+        logger.info("Handling Harbor webhook event for " + harborWebhookEvent.getImageName());
+        WebhookEventExecutor.execute(() -> handleWebhookEventAsync(harborWebhookEvent));
+    }
+
+    private void handleWebhookEventAsync(HarborWebhookEvent event) {
+        try {
+            if (isCompleted()) {
                 return;
             }
-            handleWebhookEventLocked(harborWebhookEvent);
+            synchronized (this) {
+                if (completed || stopped || !waiting) {
+                    return;
+                }
+            }
+            handleWebhookEvent(event);
+        } catch (RuntimeException e) {
+            logger.log(Level.WARNING, "Failed to handle Harbor webhook event asynchronously", e);
         }
     }
 

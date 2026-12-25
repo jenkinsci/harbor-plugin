@@ -36,25 +36,6 @@ public final class ScanDecisionAggregator {
     }
 
     static int severityRank(Severity severity) {
-        if (severity == null) {
-            return Integer.MAX_VALUE;
-        }
-        switch (severity) {
-            case Critical:
-                return 6;
-            case High:
-                return 5;
-            case Medium:
-                return 4;
-            case Low:
-                return 3;
-            case Negligible:
-                return 2;
-            case Unknown:
-                return 1;
-            case None:
-            default:
-                return 0;
-        }
+        return SeverityPolicy.severityRank(severity);
     }
 }

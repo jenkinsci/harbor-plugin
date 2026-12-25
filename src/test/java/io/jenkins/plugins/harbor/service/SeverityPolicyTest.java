@@ -53,6 +53,17 @@ class SeverityPolicyTest {
     }
 
     @Test
+    void unknownSeverityRanksAboveEveryKnownSeverity() {
+        assertEquals(Integer.MAX_VALUE, SeverityPolicy.severityRank(Severity.Unknown));
+        assertEquals(Integer.MAX_VALUE, SeverityPolicy.severityRank(null));
+        for (Severity severity : Severity.values()) {
+            if (severity != Severity.Unknown) {
+                assertTrue(SeverityPolicy.severityRank(severity) < SeverityPolicy.severityRank(Severity.Unknown));
+            }
+        }
+    }
+
+    @Test
     void precedenceIsStepThenServerThenGlobal() {
         SeverityPolicy.ResolvedThreshold step =
                 SeverityPolicy.resolve(Severity.Critical, Severity.Low, Severity.Medium);

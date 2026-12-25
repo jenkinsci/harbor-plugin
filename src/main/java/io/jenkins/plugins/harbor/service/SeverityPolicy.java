@@ -48,7 +48,7 @@ public final class SeverityPolicy {
             // No acceptable severity level: any finding is a risk.
             return true;
         }
-        return rank(result) >= rank(effectiveThreshold);
+        return severityRank(result) >= severityRank(effectiveThreshold);
     }
 
     public static ReportDecision decide(Severity result, Severity threshold, boolean abortPipeline) {
@@ -58,7 +58,14 @@ public final class SeverityPolicy {
         return abortPipeline ? ReportDecision.FAILED : ReportDecision.PASSED_WITH_FINDINGS;
     }
 
-    private static int rank(Severity severity) {
+    /**
+     * Single severity ranking shared with {@link ScanDecisionAggregator}. {@code null} and
+     * {@link Severity#Unknown} fail safe at the top of the ranking.
+     */
+    static int severityRank(Severity severity) {
+        if (severity == null) {
+            return Integer.MAX_VALUE;
+        }
         switch (severity) {
             case None:
                 return 0;

@@ -18,6 +18,7 @@ import io.jenkins.plugins.harbor.util.JsonParser;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Scanner;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,12 @@ class ContractFixturesTest {
                 artifact.getReferences().get(0).get("child_digest"));
         assertEquals(1, artifact.getTags().size());
         assertEquals("22.04", artifact.getTags().get(0).getName());
+        assertEquals(
+                Instant.parse("2024-12-18T07:28:00Z").toEpochMilli(),
+                artifact.getTags().get(0).getPushTime().getTime());
+        assertEquals(
+                Instant.parse("2024-12-18T07:29:00Z").toEpochMilli(),
+                artifact.getTags().get(0).getPullTime().getTime());
         assertEquals(1, artifact.getLabels().size());
         assertEquals("production", artifact.getLabels().get(0).getName());
         assertEquals(1, artifact.getAccessories().size());

@@ -2,10 +2,14 @@ package io.jenkins.plugins.harbor.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.jenkins.plugins.harbor.action.HarborBuildBadgeAction;
+import io.jenkins.plugins.harbor.action.HarborScanReportAction;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.domain.ExecutableImage;
 import io.jenkins.plugins.harbor.domain.ReportDecision;
@@ -155,5 +159,36 @@ class ReportFormatTest {
                 "http://localhost:8080/harbor/projects/library/repositories/ubuntu/artifacts-tab/artifacts/sha256:abc",
                 HarborUrlBuilder.artifactUrl("http://localhost:8080/api/v2.0", image));
         assertEquals("", HarborUrlBuilder.artifactUrl(null, image));
+    }
+
+    @Test
+    void harborUrlBuilderAndActionsRejectNonHttpSchemesAndInvalidUrls() {
+        ExecutableImage image = ExecutableImage.parse("registry.example.com/library/ubuntu:22.04", "sha256:abc");
+        for (String invalid : new String[] {
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "ftp://harbor.example.com/api/v2.0",
+            "file:///etc/passwd",
+            "https:///no-host",
+            "not a url"
+        }) {
+            assertNotNull(HarborUrlBuilder.validateBaseUrl(invalid), invalid);
+            assertNull(HarborUrlBuilder.safeHttpUrl(invalid), invalid);
+            assertEquals("", HarborUrlBuilder.artifactUrl(invalid, image), invalid);
+            assertNull(new HarborBuildBadgeAction(invalid).getUrlName(), invalid);
+            ScanReport report = ScanReport.builder().harborArtifactUrl(invalid).build();
+            assertNull(new HarborScanReportAction(report).getHarborArtifactUrl(), invalid);
+        }
+
+        assertNull(HarborUrlBuilder.validateBaseUrl("https://harbor.example.com/api/v2.0"));
+        assertNull(HarborUrlBuilder.validateBaseUrl("http://localhost:8080/api/v2.0"));
+        assertEquals(
+                "https://harbor.example.com/harbor/projects/library/repositories/ubuntu/artifacts-tab/artifacts/sha256:abc",
+                new HarborBuildBadgeAction(
+                                "https://harbor.example.com/harbor/projects/library/repositories/ubuntu/artifacts-tab/artifacts/sha256:abc")
+                        .getUrlName());
     }
 }

@@ -2,15 +2,22 @@ package io.jenkins.plugins.harbor.configuration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
+import hudson.model.Descriptor;
 import hudson.util.Secret;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.domain.ConfigurationChange;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
@@ -231,5 +238,62 @@ public class HarborConfigurationAuditTest {
         assertTrue(
                 changes.get(0).getChanges().contains("Critical -> High"),
                 changes.get(0).getChanges());
+    }
+
+    @Test
+    public void validateServersRejectsInvalidAndNonHttpBaseUrls(JenkinsRule j) {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        for (String invalidUrl : new String[] {
+            "", "javascript:alert(1)", "ftp://harbor.example.com/api/v2.0", "https:///missing-host", "not-a-url"
+        }) {
+            config.setServers(Collections.singletonList(new HarborServer("bad", invalidUrl, null, false, false)));
+            assertThrows(Descriptor.FormException.class, config::validateServers, invalidUrl);
+        }
+
+        config.setServers(Collections.singletonList(
+                new HarborServer("good", "https://harbor.example.com/api/v2.0", null, false, false)));
+        try {
+            config.validateServers();
+        } catch (Descriptor.FormException e) {
+            throw new AssertionError("Expected valid https URL to pass validation", e);
+        }
+    }
+
+    @Test
+    public void concurrentAuditRecordingStaysBoundedAndReadable(JenkinsRule j) throws Exception {
+        HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
+        config.setSeverity(Severity.High);
+        HarborPluginGlobalConfiguration.ConfigurationSnapshot before =
+                HarborPluginGlobalConfiguration.ConfigurationSnapshot.of(config);
+        config.setSeverity(Severity.Critical);
+
+        int threads = 8;
+        int iterationsPerThread = 25;
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<?>> futures = new java.util.ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                futures.add(executor.submit(() -> {
+                    try {
+                        start.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(e);
+                    }
+                    for (int i = 0; i < iterationsPerThread; i++) {
+                        config.recordConfigurationChange(before);
+                        assertTrue(config.getConfigurationChanges().size() <= 100);
+                    }
+                }));
+            }
+            start.countDown();
+            for (Future<?> future : futures) {
+                future.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertEquals(100, config.getConfigurationChanges().size());
     }
 }

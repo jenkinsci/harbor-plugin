@@ -1,6 +1,13 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core">
-    <a href="${it.urlName}" target="_blank" rel="noopener noreferrer">
-        <img width="16" height="16" title="${%badgeTitle(it.displayName)}" src="${rootURL}${it.iconFileName}"/>
-    </a>
+    <j:choose>
+        <j:when test="${it.urlName != null and it.urlName != ''}">
+            <a href="${it.urlName}" target="_blank" rel="noopener noreferrer">
+                <img width="16" height="16" title="${%badgeTitle(it.displayName)}" src="${rootURL}${it.iconFileName}"/>
+            </a>
+        </j:when>
+        <j:otherwise>
+            <img width="16" height="16" title="${%badgeTitle(it.displayName)}" src="${rootURL}${it.iconFileName}"/>
+        </j:otherwise>
+    </j:choose>
 </j:jelly>

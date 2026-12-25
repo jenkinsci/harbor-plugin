@@ -8,6 +8,7 @@ import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.domain.ScanReport;
 import io.jenkins.plugins.harbor.domain.VulnerabilityFinding;
 import io.jenkins.plugins.harbor.domain.VulnerabilitySummary;
+import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
 import io.jenkins.plugins.harbor.service.SarifReportWriter;
 import io.jenkins.plugins.harbor.service.ScanReportJson;
 import java.io.IOException;
@@ -198,7 +199,7 @@ public class HarborScanReportAction implements Action, Serializable {
 
     @Exported(visibility = 2)
     public String getHarborArtifactUrl() {
-        return report == null ? null : report.getHarborArtifactUrl();
+        return report == null ? null : HarborUrlBuilder.safeHttpUrl(report.getHarborArtifactUrl());
     }
 
     @Exported(visibility = 2)

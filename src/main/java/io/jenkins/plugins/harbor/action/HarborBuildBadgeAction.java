@@ -1,6 +1,7 @@
 package io.jenkins.plugins.harbor.action;
 
 import hudson.model.BuildBadgeAction;
+import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
 import org.kohsuke.stapler.export.Exported;
 import org.kohsuke.stapler.export.ExportedBean;
 
@@ -25,6 +26,6 @@ public class HarborBuildBadgeAction implements BuildBadgeAction {
     @Override
     @Exported(visibility = 2)
     public String getUrlName() {
-        return urlName;
+        return HarborUrlBuilder.safeHttpUrl(urlName);
     }
 }

@@ -8,6 +8,7 @@ import io.jenkins.plugins.harbor.HarborException;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.domain.ConfigurationChange;
 import io.jenkins.plugins.harbor.security.HarborPermissions;
+import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
 import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.Serializable;
 import java.net.URI;
@@ -133,15 +134,15 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
      *
      * @return recent configuration changes, never {@code null}
      */
-    public List<ConfigurationChange> getConfigurationChanges() {
+    public synchronized List<ConfigurationChange> getConfigurationChanges() {
         if (configurationChanges == null) {
             return Collections.emptyList();
         }
-        return Collections.unmodifiableList(configurationChanges);
+        return Collections.unmodifiableList(new ArrayList<>(configurationChanges));
     }
 
     @Override
-    public boolean configure(StaplerRequest req, JSONObject json) throws FormException {
+    public synchronized boolean configure(StaplerRequest req, JSONObject json) throws FormException {
         if (!HarborPermissions.canConfigure()) {
             throw new AccessDeniedException3(Jenkins.get().getAuthentication2(), HarborPermissions.CONFIGURE);
         }
@@ -159,7 +160,7 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
      * Appends an audit entry describing the security-relevant differences between {@code before} and
      * the current configuration. Package-private for tests.
      */
-    void recordConfigurationChange(ConfigurationSnapshot before) {
+    synchronized void recordConfigurationChange(ConfigurationSnapshot before) {
         List<String> changes = before.diffFrom(this);
         if (changes.isEmpty()) {
             return;
@@ -402,7 +403,7 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
                 "requireWebhookSecret");
     }
 
-    private void validateServers() throws FormException {
+    void validateServers() throws FormException {
         Set<String> names = new HashSet<>();
         for (HarborServer server : getServers()) {
             if (server == null) {
@@ -415,8 +416,9 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
             if (!names.add(name)) {
                 throw new FormException("Duplicate Harbor server name: " + name, "servers");
             }
-            if (server.getBaseUrl() == null || server.getBaseUrl().trim().isEmpty()) {
-                throw new FormException("Harbor server base URL is required for " + name + ".", "servers");
+            String urlError = HarborUrlBuilder.validateBaseUrl(server.getBaseUrl());
+            if (urlError != null) {
+                throw new FormException("Invalid Harbor server base URL for " + name + ": " + urlError, "servers");
             }
         }
     }

@@ -10,9 +10,8 @@ import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.security.HarborPermissions;
+import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
 import java.io.Serializable;
-import java.net.MalformedURLException;
-import java.net.URL;
 import java.util.Collections;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
@@ -142,22 +141,8 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
             if (!HarborPermissions.canConfigure()) {
                 return FormValidation.error("You do not have sufficient permissions.");
             }
-            if (value == null || value.trim().isEmpty()) {
-                return FormValidation.error("Harbor base URL is required.");
-            }
-            try {
-                URL url = new URL(value.trim());
-                String protocol = url.getProtocol();
-                if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
-                    return FormValidation.error("Harbor base URL must use http or https.");
-                }
-                if (url.getHost() == null || url.getHost().isEmpty()) {
-                    return FormValidation.error("Harbor base URL must include a host.");
-                }
-            } catch (MalformedURLException e) {
-                return FormValidation.error("Invalid URL: " + e.getMessage());
-            }
-            return FormValidation.ok();
+            String error = HarborUrlBuilder.validateBaseUrl(value);
+            return error == null ? FormValidation.ok() : FormValidation.error(error);
         }
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})

@@ -83,6 +83,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     private transient ScheduledFuture<?> timeoutFuture;
     private transient PollScheduler.Handle pollFuture;
     private transient ScheduledFuture<?> webhookRetryFuture;
+    private transient HarborWebhookEvent pendingWebhookRetry;
     private transient volatile boolean stopped;
 
     public WaitForHarborWebhookExecution(StepContext context, WaitForHarborWebhookStep waitForHarborWebhookStep) {
@@ -589,6 +590,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                 future.cancel(false);
                 webhookRetryFuture = null;
             }
+            pendingWebhookRetry = null;
         }
     }
 
@@ -781,35 +783,45 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         } else {
             logger.fine("Deferring Harbor webhook event handling until the executor has capacity for "
                     + harborWebhookEvent.getImageName());
-            scheduleWebhookRetry();
+            scheduleWebhookRetry(harborWebhookEvent);
         }
     }
 
-    private void scheduleWebhookRetry() {
+    private void scheduleWebhookRetry(HarborWebhookEvent event) {
         synchronized (this) {
             if (completed || stopped || !waiting) {
                 return;
             }
+            if (pendingWebhookRetry == null) {
+                pendingWebhookRetry = event;
+            }
             if (webhookRetryFuture != null && !webhookRetryFuture.isDone()) {
                 return;
             }
-            webhookRetryFuture = TimeoutScheduler.schedule(this::retryCachedWebhook, WEBHOOK_RETRY_DELAY_MILLIS);
+            webhookRetryFuture = TimeoutScheduler.schedule(this::retryPendingWebhook, WEBHOOK_RETRY_DELAY_MILLIS);
         }
     }
 
-    private void retryCachedWebhook() {
+    private void retryPendingWebhook() {
+        HarborWebhookEvent event;
         synchronized (this) {
             webhookRetryFuture = null;
             if (completed || stopped || !waiting) {
                 return;
             }
+            event = pendingWebhookRetry;
+            if (event == null) {
+                return;
+            }
         }
-        HarborWebhookEvent cached = cachedWebhookEvent();
-        if (cached == null) {
-            return;
-        }
-        if (!WebhookEventExecutor.execute(() -> handleWebhookEventAsync(cached))) {
-            scheduleWebhookRetry();
+        if (WebhookEventExecutor.execute(() -> handleWebhookEventAsync(event))) {
+            synchronized (this) {
+                if (pendingWebhookRetry == event) {
+                    pendingWebhookRetry = null;
+                }
+            }
+        } else {
+            scheduleWebhookRetry(event);
         }
     }
 

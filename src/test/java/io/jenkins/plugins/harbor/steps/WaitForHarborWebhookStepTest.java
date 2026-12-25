@@ -3,7 +3,6 @@ package io.jenkins.plugins.harbor.steps;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
@@ -404,7 +403,7 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
-    public void webhookCacheIsBoundedAndConsumedAfterTerminalDecision() throws Exception {
+    public void webhookCacheIsBoundedAndRetainedForOtherBuilds() throws Exception {
         assertEquals(
                 HarborWebHookAction.MAX_CACHED_EVENTS,
                 HarborWebHookAction.getEventCache().policy().eviction().get().getMaximum());
@@ -417,7 +416,9 @@ public class WaitForHarborWebhookStepTest {
         assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(fixture, null, null));
         WorkflowRun run = runFuture.get(30, TimeUnit.SECONDS);
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
-        assertNull(HarborWebHookAction.getEventCache().getIfPresent(DIGEST));
+        assertNotNull(
+                HarborWebHookAction.getEventCache().getIfPresent(DIGEST),
+                "completing one build must not remove the shared digest event for other builds");
         assertEquals(1, run.getActions(HarborScanReportAction.class).size());
 
         // Duplicate delivery is accepted idempotently and does not add another report or listener.

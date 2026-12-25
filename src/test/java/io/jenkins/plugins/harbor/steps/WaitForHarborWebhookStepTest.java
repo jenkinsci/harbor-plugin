@@ -775,6 +775,51 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
+    public void supersededWebhookEventIsDiscardedBeforeCompletion() throws Exception {
+        CountDownLatch findingsStarted = new CountDownLatch(1);
+        CountDownLatch releaseFindings = new CountDownLatch(1);
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if (request.getPath().endsWith("/additions/vulnerabilities")) {
+                    findingsStarted.countDown();
+                    try {
+                        releaseFindings.await(15, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new MockResponse()
+                            .setResponseCode(200)
+                            .setBody(findingsResponse())
+                            .addHeader("Content-Type", "application/json");
+                }
+                return new MockResponse()
+                        .setResponseCode(200)
+                        .setBody(mimeArtifactResponse(MIME_TYPE_V11, "Running", "None", true))
+                        .addHeader("Content-Type", "application/json");
+            }
+        });
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "15s", null, "0", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        assertNotNull(server.takeRequest(10, TimeUnit.SECONDS));
+        waitForLog(job, "Waiting for Harbor scan result", 10_000L);
+
+        String first = readFixture("webhook-scanning-completed.json");
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(first, null, null));
+        assertTrue(findingsStarted.await(5, TimeUnit.SECONDS), "first webhook should start findings fetch");
+
+        String second = first.replace("\"severity\": \"High\"", "\"severity\": \"Low\"");
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(second, null, null));
+        releaseFindings.countDown();
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatusSuccess(run);
+        jenkins.assertLogContains("scan completed. Severity is Low", run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
     public void multiResourceWebhookCompletesOnceWithHighestSeverity() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
         WorkflowJob job = createPipelineJob("High", true);

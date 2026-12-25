@@ -337,6 +337,10 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
     }
 
     private boolean evaluateOutcome(ScanOutcome outcome) {
+        return evaluateOutcome(outcome, null);
+    }
+
+    private boolean evaluateOutcome(ScanOutcome outcome, HarborWebhookEvent sourceEvent) {
         synchronized (this) {
             if (completed) {
                 return true;
@@ -349,6 +353,10 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             return false;
         }
         if (outcome.getScanStatus().isFailure()) {
+            if (sourceEvent != null && !isCurrentWebhookEvent(sourceEvent)) {
+                logger.fine("Discarding superseded Harbor webhook event for " + image.getImageName());
+                return false;
+            }
             String message = "Trivy analysis '" + image.getImageName() + "' failed: "
                     + outcome.getScanStatus().getDisplayValue();
             complete(
@@ -368,6 +376,10 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         boolean risk = SeverityPolicy.isRisk(severity, effectiveThreshold);
         ReportDecision decision = SeverityPolicy.decide(severity, effectiveThreshold, waitingPolicy.isAbortPipeline());
         HarborScanService.FindingResult findings = fetchFindings();
+        if (sourceEvent != null && !isCurrentWebhookEvent(sourceEvent)) {
+            logger.fine("Discarding superseded Harbor webhook event for " + image.getImageName());
+            return false;
+        }
         ScanReport report = buildReport(outcome, findings, decision, risk, null);
         writeLog("%s%n", ScanSummaryFormatter.consoleSummary(report));
         if (decision == ReportDecision.FAILED) {
@@ -475,8 +487,25 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         return action == null ? null : action.getWebhookEventForDigest(image.getImageDigest());
     }
 
+    private boolean isCurrentWebhookEvent(HarborWebhookEvent event) {
+        if (event == null || image == null) {
+            return false;
+        }
+        HarborWebhookEvent cached = cachedWebhookEvent();
+        if (cached != null) {
+            return cached == event;
+        }
+        synchronized (this) {
+            return pendingWebhookRetry == null || pendingWebhookRetry == event;
+        }
+    }
+
     private boolean handleWebhookEvent(HarborWebhookEvent event) {
         if (event == null || image == null) {
+            return false;
+        }
+        if (!isCurrentWebhookEvent(event)) {
+            logger.fine("Ignoring superseded Harbor webhook event for " + event.getImageName());
             return false;
         }
         if (!validateWebhook(event)) {
@@ -517,7 +546,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             // Still pending: keep the listener and timeout in place without ending the pause.
             return false;
         }
-        return evaluateOutcome(selected);
+        return evaluateOutcome(selected, event);
     }
 
     private void registerListener() {

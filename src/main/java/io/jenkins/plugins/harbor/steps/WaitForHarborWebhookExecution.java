@@ -795,11 +795,15 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             // Always keep the latest rejected event so a newer terminal webhook is not masked by
             // an older one while the executor is saturated.
             pendingWebhookRetry = event;
-            if (webhookRetryFuture != null && !webhookRetryFuture.isDone()) {
-                return;
-            }
-            webhookRetryFuture = TimeoutScheduler.schedule(this::retryPendingWebhook, WEBHOOK_RETRY_DELAY_MILLIS);
+            scheduleWebhookRetryLocked();
         }
+    }
+
+    private void scheduleWebhookRetryLocked() {
+        if (webhookRetryFuture != null && !webhookRetryFuture.isDone()) {
+            return;
+        }
+        webhookRetryFuture = TimeoutScheduler.schedule(this::retryPendingWebhook, WEBHOOK_RETRY_DELAY_MILLIS);
     }
 
     private void retryPendingWebhook() {
@@ -821,7 +825,14 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                 }
             }
         } else {
-            scheduleWebhookRetry(event);
+            synchronized (this) {
+                if (completed || stopped || !waiting) {
+                    return;
+                }
+                // Do not overwrite a newer event that arrived while this submission was attempted;
+                // pendingWebhookRetry already holds the latest rejected event.
+                scheduleWebhookRetryLocked();
+            }
         }
     }
 

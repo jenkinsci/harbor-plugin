@@ -37,6 +37,13 @@ import okhttp3.ResponseBody;
 import okhttp3.logging.HttpLoggingInterceptor;
 
 public class HarborClientImpl implements HarborClient {
+    /**
+     * Shared base client so per-request clients reuse one connection pool and dispatcher while
+     * still deriving their own timeouts, TLS settings, authentication, and logging configuration.
+     */
+    private static final OkHttpClient SHARED_BASE_CLIENT =
+            JenkinsOkHttpClient.newClientBuilder(new OkHttpClient()).build();
+
     public static final int DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
     private static final int DEFAULT_CONNECT_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_READ_TIMEOUT_SECONDS = 30;
@@ -80,8 +87,7 @@ public class HarborClientImpl implements HarborClient {
         this.baseUrl = normalized;
         this.maxResponseBytes = maxResponseBytes;
 
-        // Create Http client
-        OkHttpClient.Builder httpClientBuilder = JenkinsOkHttpClient.newClientBuilder(new OkHttpClient());
+        OkHttpClient.Builder httpClientBuilder = SHARED_BASE_CLIENT.newBuilder();
         addTimeout(httpClientBuilder);
         skipTlsVerify(httpClientBuilder, isSkipTlsVerify);
         addAuthenticator(httpClientBuilder, credentials);

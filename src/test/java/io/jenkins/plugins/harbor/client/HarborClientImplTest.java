@@ -307,4 +307,20 @@ public class HarborClientImplTest {
         assertEquals("Pong", client(false).getPing());
         assertEquals("/api/v2.0/ping", server.takeRequest().getPath());
     }
+
+    @Test
+    public void separateClientInstancesReuseSharedConnectionPool(JenkinsRule jenkins) throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("Pong"));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("Pong"));
+
+        assertEquals("Pong", client(false).getPing());
+        assertEquals("Pong", client(false).getPing());
+
+        RecordedRequest first = server.takeRequest();
+        RecordedRequest second = server.takeRequest();
+        assertEquals(0, first.getSequenceNumber());
+        assertTrue(
+                second.getSequenceNumber() > 0,
+                "separate HarborClientImpl instances should reuse the shared keep-alive connection");
+    }
 }

@@ -76,20 +76,19 @@ public final class DurationParser {
     }
 
     /**
-     * Parses a poll interval. Unlike {@link #parse(String)}, an empty value or an explicit zero
-     * (for example {@code 0}, {@code 0s}) disables polling and returns {@code 0}.
+     * Parses a poll interval. Blank values use the default interval, while an explicit zero
+     * (for example {@code 0}, {@code 0s}) disables polling.
      */
     public static long parsePollIntervalMillis(String value) {
-        if (value == null) {
+        if (value == null || value.trim().isEmpty()) {
             return DEFAULT_POLL_INTERVAL_MILLIS;
         }
+
         String trimmed = value.trim();
-        if (trimmed.isEmpty()) {
-            return 0L;
-        }
         if (ZERO_DURATION.matcher(trimmed.toLowerCase()).matches()) {
             return 0L;
         }
+
         return parse(trimmed).toMillis();
     }
 }

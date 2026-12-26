@@ -186,6 +186,13 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
             return result;
         }
 
+        private boolean hasConfigurePermission(Item item) {
+            if (item != null) {
+                return item.hasPermission(Item.CONFIGURE);
+            }
+            return Jenkins.get().hasPermission(Jenkins.ADMINISTER);
+        }
+
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
         public ListBoxModel doFillCredentialsIdItems(@AncestorInPath Item item) {
             if (item == null || !item.hasPermission(Item.CONFIGURE)) {
@@ -213,14 +220,18 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
             return items;
         }
 
-        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
-        public FormValidation doCheckTimeout(@QueryParameter String value) {
-            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
+        public FormValidation doCheckTimeout(
+                @AncestorInPath Item item, @QueryParameter String value) {
+
+            if (!hasConfigurePermission(item)) {
                 return FormValidation.ok();
             }
+
             if (value == null || value.trim().isEmpty()) {
                 return FormValidation.ok("Empty uses the server default, then the global default");
             }
+
             try {
                 DurationParser.parse(value);
                 return FormValidation.ok();
@@ -229,11 +240,14 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
             }
         }
 
-        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
-        public FormValidation doCheckPollInterval(@QueryParameter String value) {
-            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
+        public FormValidation doCheckPollInterval(
+                @AncestorInPath Item item, @QueryParameter String value) {
+
+            if (!hasConfigurePermission(item)) {
                 return FormValidation.ok();
             }
+
             try {
                 DurationParser.parsePollIntervalMillis(value);
                 return FormValidation.ok();
@@ -242,17 +256,22 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
             }
         }
 
-        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})
-        public FormValidation doCheckImageDigest(@QueryParameter String value) {
-            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
+        public FormValidation doCheckImageDigest(
+                @AncestorInPath Item item, @QueryParameter String value) {
+
+            if (!hasConfigurePermission(item)) {
                 return FormValidation.ok();
             }
+
             if (value == null || value.trim().isEmpty()) {
                 return FormValidation.ok();
             }
+
             if (!value.trim().matches("sha256:[0-9a-fA-F]{64}")) {
                 return FormValidation.error("Image digest must be sha256 followed by 64 hex characters.");
             }
+
             return FormValidation.ok();
         }
     }

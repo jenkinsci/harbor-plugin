@@ -25,6 +25,7 @@ import io.jenkins.plugins.harbor.domain.ScanOutcome;
 import io.jenkins.plugins.harbor.domain.ScanReport;
 import io.jenkins.plugins.harbor.domain.ScanStatus;
 import io.jenkins.plugins.harbor.domain.ThresholdSource;
+import io.jenkins.plugins.harbor.domain.VulnerabilitySummary;
 import io.jenkins.plugins.harbor.domain.WaitingPolicy;
 import io.jenkins.plugins.harbor.service.HarborApiRetry;
 import io.jenkins.plugins.harbor.service.HarborScanService;
@@ -542,7 +543,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             return false;
         }
         EventType eventType = event.getWebhookEventPayload().getType();
-        if (eventType != EventType.SCANNING_COMPLETED) {
+        if (eventType == null || !eventType.isTerminalScanEvent()) {
             logger.fine("Ignoring Harbor webhook event type " + eventType);
             return false;
         }
@@ -550,6 +551,15 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         if (matchingResources.isEmpty()) {
             logger.fine("Ignoring Harbor webhook event for a different digest");
             return false;
+        }
+
+        // Failed and stopped scans are terminal outcomes in their own right. Harbor may not
+        // include a scan_overview for these events, so do not require one to fail the Pipeline.
+        if (eventType == EventType.SCANNING_FAILED || eventType == EventType.SCANNING_STOPPED) {
+            ScanStatus status = eventType == EventType.SCANNING_FAILED ? ScanStatus.ERROR : ScanStatus.STOPPED;
+            ScanOutcome outcome =
+                    new ScanOutcome(status, null, VulnerabilitySummary.empty(), null, null, null, null, 0L, null, null);
+            return evaluateOutcome(outcome, event);
         }
 
         List<ScanOutcome> outcomes = new ArrayList<>();
@@ -823,7 +833,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         EventType eventType = harborWebhookEvent.getWebhookEventPayload() == null
                 ? null
                 : harborWebhookEvent.getWebhookEventPayload().getType();
-        if (eventType != EventType.SCANNING_COMPLETED) {
+        if (eventType == null || !eventType.isTerminalScanEvent()) {
             logger.fine("Ignoring Harbor webhook event type " + eventType);
             return;
         }

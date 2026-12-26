@@ -26,7 +26,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import okhttp3.HttpUrl;
@@ -38,6 +40,15 @@ import okhttp3.logging.HttpLoggingInterceptor;
 
 public class HarborClientImpl implements HarborClient {
     public static final int DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+    /**
+     * Shared base client so per-request clients reuse one connection pool and dispatcher while
+     * still deriving their own timeouts, TLS settings, authentication, and logging configuration.
+     */
+    private static final OkHttpClient SHARED_BASE_CLIENT =
+            JenkinsOkHttpClient.newClientBuilder(new OkHttpClient()).build();
+
+    private static final HostnameVerifier TRUST_ALL_HOSTNAME_VERIFIER = (hostname, session) -> true;
     private static final int DEFAULT_CONNECT_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_READ_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_WRITE_TIMEOUT_SECONDS = 30;
@@ -50,6 +61,7 @@ public class HarborClientImpl implements HarborClient {
     private static final String API_GET_PROJECT_PATH = "/projects/{project_name}";
     private static final String API_GET_VULNERABILITY_ADDITION_PATH =
             "/projects/{project_name}/repositories/{repository_name}/artifacts/{reference}/additions/vulnerabilities";
+    private static volatile TrustAllTls trustAllTls;
     private final String baseUrl;
     private final OkHttpClient httpClient;
     private final long maxResponseBytes;
@@ -80,8 +92,7 @@ public class HarborClientImpl implements HarborClient {
         this.baseUrl = normalized;
         this.maxResponseBytes = maxResponseBytes;
 
-        // Create Http client
-        OkHttpClient.Builder httpClientBuilder = JenkinsOkHttpClient.newClientBuilder(new OkHttpClient());
+        OkHttpClient.Builder httpClientBuilder = SHARED_BASE_CLIENT.newBuilder();
         addTimeout(httpClientBuilder);
         skipTlsVerify(httpClientBuilder, isSkipTlsVerify);
         addAuthenticator(httpClientBuilder, credentials);
@@ -97,18 +108,44 @@ public class HarborClientImpl implements HarborClient {
         return httpClient;
     }
 
-    @SuppressWarnings("lgtm[jenkins/unsafe-calls]")
     private OkHttpClient.Builder skipTlsVerify(OkHttpClient.Builder httpClient, boolean isSkipTlsVerify)
             throws NoSuchAlgorithmException, KeyManagementException {
         if (isSkipTlsVerify) {
-            SSLContext sslContext = SSLContext.getInstance("TLS");
-            TrustManager[] trustManagers = new TrustManager[] {new TrustAllX509TrustManager()};
-            sslContext.init(null, trustManagers, new SecureRandom());
-            httpClient.sslSocketFactory(sslContext.getSocketFactory(), (X509TrustManager) trustManagers[0]);
-            httpClient.hostnameVerifier((hostname, session) -> true);
+            TrustAllTls tls = trustAllTls();
+            httpClient.sslSocketFactory(tls.socketFactory, tls.trustManager);
+            httpClient.hostnameVerifier(TRUST_ALL_HOSTNAME_VERIFIER);
         }
 
         return httpClient;
+    }
+
+    @SuppressWarnings("lgtm[jenkins/unsafe-calls]")
+    private static TrustAllTls trustAllTls() throws NoSuchAlgorithmException, KeyManagementException {
+        TrustAllTls tls = trustAllTls;
+        if (tls != null) {
+            return tls;
+        }
+        synchronized (HarborClientImpl.class) {
+            tls = trustAllTls;
+            if (tls == null) {
+                SSLContext sslContext = SSLContext.getInstance("TLS");
+                X509TrustManager trustManager = new TrustAllX509TrustManager();
+                sslContext.init(null, new TrustManager[] {trustManager}, new SecureRandom());
+                tls = new TrustAllTls(sslContext.getSocketFactory(), trustManager);
+                trustAllTls = tls;
+            }
+        }
+        return tls;
+    }
+
+    private static final class TrustAllTls {
+        private final SSLSocketFactory socketFactory;
+        private final X509TrustManager trustManager;
+
+        private TrustAllTls(SSLSocketFactory socketFactory, X509TrustManager trustManager) {
+            this.socketFactory = socketFactory;
+            this.trustManager = trustManager;
+        }
     }
 
     private OkHttpClient.Builder addAuthenticator(

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,10 +18,12 @@ import io.jenkins.plugins.harbor.client.models.Repository;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.client.models.VulnerabilityReport;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -306,5 +309,36 @@ public class HarborClientImplTest {
 
         assertEquals("Pong", client(false).getPing());
         assertEquals("/api/v2.0/ping", server.takeRequest().getPath());
+    }
+
+    @Test
+    public void separateClientInstancesReuseSharedConnectionPool(JenkinsRule jenkins) throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("Pong"));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("Pong"));
+
+        assertEquals("Pong", client(false).getPing());
+        assertEquals("Pong", client(false).getPing());
+
+        RecordedRequest first = server.takeRequest();
+        RecordedRequest second = server.takeRequest();
+        assertEquals(0, first.getSequenceNumber());
+        assertTrue(
+                second.getSequenceNumber() > 0,
+                "separate HarborClientImpl instances should reuse the shared keep-alive connection");
+    }
+
+    @Test
+    public void skipTlsVerifyClientsShareTrustAllTlsSettings(JenkinsRule jenkins) throws Exception {
+        OkHttpClient first = okHttpClient(new HarborClientImpl(baseUrl(), null, true, false));
+        OkHttpClient second = okHttpClient(new HarborClientImpl(baseUrl(), null, true, false));
+
+        assertSame(first.sslSocketFactory(), second.sslSocketFactory());
+        assertSame(first.hostnameVerifier(), second.hostnameVerifier());
+    }
+
+    private static OkHttpClient okHttpClient(HarborClientImpl client) throws Exception {
+        Field field = HarborClientImpl.class.getDeclaredField("httpClient");
+        field.setAccessible(true);
+        return (OkHttpClient) field.get(client);
     }
 }

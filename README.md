@@ -260,7 +260,8 @@ The step first checks the Harbor API for an existing scan result. Transient Harb
 scan is still pending the pipeline pauses and waits for Harbor to deliver a
 `SCANNING_COMPLETED` webhook to Jenkins. While paused, the step also re-queries Harbor every
 `pollInterval` (default `30s`) so a lost or misconfigured webhook does not hang the build until
-`timeout`; set `pollInterval` to `0` or an empty value to disable polling.
+`timeout`. A blank `pollInterval` inherits the Harbor server setting, then the
+global default; set it explicitly to `0` to disable polling.
 
 1. In Harbor, open the project → **Webhooks** → **New Webhook**.
 2. Choose the **HTTP** endpoint type.
@@ -357,7 +358,7 @@ for the integration decision.
 
 | Symptom | Likely cause / fix |
 | --- | --- |
-| Build stays paused and fails with `Timed out waiting for Harbor scan result` | Scanning is disabled for the project, the webhook policy is missing or points to the wrong URL, the webhook request was rejected, or polling is disabled (`pollInterval` is `0`/empty) and the webhook never arrived. When Harbor has no scan overview for the artifact the build log now explains why (project auto-scan setting, artifact URL, and the manual scan trigger API); re-pushing an unchanged digest/tag does not trigger a new Harbor scan. Check the Harbor project webhook delivery log and the Jenkins system log; increase `timeout` if scans are slow. |
+| Build stays paused and fails with `Timed out waiting for Harbor scan result` | Scanning is disabled for the project, the webhook policy is missing or points to the wrong URL, the webhook request was rejected, or polling is disabled (`pollInterval` is explicitly `0`) and the webhook never arrived. When Harbor has no scan overview for the artifact the build log now explains why (project auto-scan setting, artifact URL, and the manual scan trigger API); re-pushing an unchanged digest/tag does not trigger a new Harbor scan. Check the Harbor project webhook delivery log and the Jenkins system log; increase `timeout` if scans are slow. |
 | Harbor webhook deliveries receive `401` | A webhook secret is configured on a Harbor server record, but the request token is missing or does not match a configured Secret text credential. Verify the Harbor target **Auth Header** and the credential selected as **Webhook Secret**. |
 | Harbor webhook deliveries receive `400` | The payload is not a valid Harbor `SCANNING_COMPLETED` event or is missing the repository/resources/digest fields. Verify the Harbor webhook payload format is **Default**. |
 | Harbor webhook deliveries receive `413` | The payload exceeded the 1 MiB limit. |

@@ -295,8 +295,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
                 .append("/artifacts/")
                 .append(image.getImageDigest())
                 .append("/scan or use the Scan button in the Harbor UI.");
-        writeLog(message.toString());
-        writeLog("%n");
+        writeLog("%s%n", message.toString());
     }
 
     private ScanOutcome fetchScanOutcomeWithRetry(HarborServer server, StandardUsernamePasswordCredentials credentials)

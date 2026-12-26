@@ -107,7 +107,9 @@ compatibility.
 4. If a scan result is already cached for the image digest, it is consumed immediately instead of
    pausing.
 5. While paused, `PollScheduler` re-runs `checkScanStatus()` every `pollInterval` (default `30s`)
-   as a fallback for lost webhooks; `0`/empty disables polling. Webhook delivery completes the
+   as a fallback for lost webhooks; a blank interval inherits the Harbor server
+   setting, then the global default, while an explicit `0` disables polling.
+   Webhook delivery completes the
    step first and cancels polling.
 6. Timeout is scheduled through `TimeoutScheduler` (separate from `PollScheduler` so blocking
    polls cannot delay timeouts); on timeout the step records a `TIMED_OUT` report, removes the

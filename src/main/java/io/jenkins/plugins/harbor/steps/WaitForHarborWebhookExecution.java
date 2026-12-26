@@ -435,7 +435,8 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
      * Atomically verifies that a webhook-sourced completion is still backed by the latest cached
      * event before switching the execution to completed. Cache updates and this transition share
      * {@link HarborWebHookAction#getEventCacheLock()} so a newer event cannot slip between the
-     * check and completion.
+     * check and completion. Lock order is {@code EVENT_CACHE_LOCK} then {@code this} (matching
+     * {@link #isCurrentWebhookEventLocked}).
      *
      * @return {@code false} when the source event was superseded and nothing was completed
      */
@@ -523,6 +524,8 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
         if (cached != null) {
             return cached == event;
         }
+        // Fallback when the cache entry was evicted or expired while the event was in flight:
+        // treat the event as current unless a newer rejected event is still waiting for retry.
         synchronized (this) {
             return pendingWebhookRetry == null || pendingWebhookRetry == event;
         }

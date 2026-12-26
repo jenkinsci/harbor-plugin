@@ -108,7 +108,6 @@ public class HarborClientImpl implements HarborClient {
         return httpClient;
     }
 
-    @SuppressWarnings("lgtm[jenkins/unsafe-calls]")
     private OkHttpClient.Builder skipTlsVerify(OkHttpClient.Builder httpClient, boolean isSkipTlsVerify)
             throws NoSuchAlgorithmException, KeyManagementException {
         if (isSkipTlsVerify) {
@@ -120,6 +119,7 @@ public class HarborClientImpl implements HarborClient {
         return httpClient;
     }
 
+    @SuppressWarnings("lgtm[jenkins/unsafe-calls]")
     private static TrustAllTls trustAllTls() throws NoSuchAlgorithmException, KeyManagementException {
         TrustAllTls tls = trustAllTls;
         if (tls != null) {

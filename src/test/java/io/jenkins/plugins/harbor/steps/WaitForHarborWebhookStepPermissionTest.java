@@ -27,8 +27,7 @@ class WaitForHarborWebhookStepPermissionTest {
                 .onItems(project)
                 .to("item-configurer"));
 
-        WaitForHarborWebhookStep.DescriptorImpl descriptor =
-                new WaitForHarborWebhookStep.DescriptorImpl();
+        WaitForHarborWebhookStep.DescriptorImpl descriptor = new WaitForHarborWebhookStep.DescriptorImpl();
 
         try (ACLContext ctx = ACL.as2(authentication("item-configurer"))) {
             assertEquals(FormValidation.Kind.ERROR, descriptor.doCheckTimeout(project, "invalid").kind);
@@ -38,14 +37,12 @@ class WaitForHarborWebhookStepPermissionTest {
     }
 
     @Test
-    void userWithoutItemConfigurePermissionDoesNotSeeValidationErrors(JenkinsRule j)
-            throws Exception {
+    void userWithoutItemConfigurePermissionDoesNotSeeValidationErrors(JenkinsRule j) throws Exception {
         FreeStyleProject project = j.createFreeStyleProject("restricted-project");
 
         j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy());
 
-        WaitForHarborWebhookStep.DescriptorImpl descriptor =
-                new WaitForHarborWebhookStep.DescriptorImpl();
+        WaitForHarborWebhookStep.DescriptorImpl descriptor = new WaitForHarborWebhookStep.DescriptorImpl();
 
         try (ACLContext ctx = ACL.as2(authentication("unauthorized"))) {
             assertEquals(FormValidation.Kind.OK, descriptor.doCheckTimeout(project, "invalid").kind);
@@ -61,8 +58,7 @@ class WaitForHarborWebhookStepPermissionTest {
                 .everywhere()
                 .to("admin"));
 
-        WaitForHarborWebhookStep.DescriptorImpl descriptor =
-                new WaitForHarborWebhookStep.DescriptorImpl();
+        WaitForHarborWebhookStep.DescriptorImpl descriptor = new WaitForHarborWebhookStep.DescriptorImpl();
 
         try (ACLContext ctx = ACL.as2(authentication("admin"))) {
             assertEquals(FormValidation.Kind.ERROR, descriptor.doCheckTimeout(null, "invalid").kind);
@@ -75,8 +71,7 @@ class WaitForHarborWebhookStepPermissionTest {
     void nonAdministratorCannotValidateWithoutItemContext(JenkinsRule j) {
         j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy());
 
-        WaitForHarborWebhookStep.DescriptorImpl descriptor =
-                new WaitForHarborWebhookStep.DescriptorImpl();
+        WaitForHarborWebhookStep.DescriptorImpl descriptor = new WaitForHarborWebhookStep.DescriptorImpl();
 
         try (ACLContext ctx = ACL.as2(authentication("unauthorized"))) {
             assertEquals(FormValidation.Kind.OK, descriptor.doCheckTimeout(null, "invalid").kind);

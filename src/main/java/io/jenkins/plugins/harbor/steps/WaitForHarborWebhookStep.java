@@ -221,8 +221,7 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         }
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
-        public FormValidation doCheckTimeout(
-                @AncestorInPath Item item, @QueryParameter String value) {
+        public FormValidation doCheckTimeout(@AncestorInPath Item item, @QueryParameter String value) {
 
             if (!hasConfigurePermission(item)) {
                 return FormValidation.ok();
@@ -241,8 +240,7 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         }
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
-        public FormValidation doCheckPollInterval(
-                @AncestorInPath Item item, @QueryParameter String value) {
+        public FormValidation doCheckPollInterval(@AncestorInPath Item item, @QueryParameter String value) {
 
             if (!hasConfigurePermission(item)) {
                 return FormValidation.ok();
@@ -257,8 +255,7 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         }
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
-        public FormValidation doCheckImageDigest(
-                @AncestorInPath Item item, @QueryParameter String value) {
+        public FormValidation doCheckImageDigest(@AncestorInPath Item item, @QueryParameter String value) {
 
             if (!hasConfigurePermission(item)) {
                 return FormValidation.ok();

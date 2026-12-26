@@ -31,10 +31,8 @@ class DurationParserTest {
         assertEquals(DurationParser.DEFAULT_POLL_INTERVAL_MILLIS, DurationParser.parsePollIntervalMillis(null));
         assertEquals(30_000L, DurationParser.parsePollIntervalMillis("30s"));
         assertEquals(250L, DurationParser.parsePollIntervalMillis("250ms"));
-        assertEquals(DurationParser.DEFAULT_POLL_INTERVAL_MILLIS,
-                DurationParser.parsePollIntervalMillis(""));
-        assertEquals(DurationParser.DEFAULT_POLL_INTERVAL_MILLIS,
-                DurationParser.parsePollIntervalMillis("  "));
+        assertEquals(DurationParser.DEFAULT_POLL_INTERVAL_MILLIS, DurationParser.parsePollIntervalMillis(""));
+        assertEquals(DurationParser.DEFAULT_POLL_INTERVAL_MILLIS, DurationParser.parsePollIntervalMillis("  "));
         assertEquals(0L, DurationParser.parsePollIntervalMillis("0"));
         assertEquals(0L, DurationParser.parsePollIntervalMillis("0s"));
         assertEquals(0L, DurationParser.parsePollIntervalMillis("0ms"));

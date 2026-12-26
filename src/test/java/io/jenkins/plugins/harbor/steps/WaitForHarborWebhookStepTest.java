@@ -489,6 +489,26 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
+    public void missingScanOverviewDiagnosticsKeepPercentSignsInTheImageName() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody("{\"id\":1,\"digest\":\"" + DIGEST + "\"}")
+                .addHeader("Content-Type", "application/json"));
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody("{\"project_id\":1,\"name\":\"library\",\"metadata\":{\"auto_scan\":\"false\"}}")
+                .addHeader("Content-Type", "application/json"));
+
+        String image = "registry.example.com/library/team%2Fubuntu:22.04";
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "1s", image, null, DIGEST));
+        WorkflowRun run = job.scheduleBuild2(0).get(30, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        // The image name is text, not a format string, so the percent sign must not drop the message.
+        jenkins.assertLogContains("Harbor returned no scan overview for artifact '" + image + "'", run);
+        jenkins.assertLogContains("or use the Scan button in the Harbor UI." + System.lineSeparator(), run);
+    }
+
+    @Test
     public void globalTimeoutAndPollIntervalDefaultsApplyWhenStepOmitsThem() throws Exception {
         HarborPluginGlobalConfiguration config = HarborPluginGlobalConfiguration.get();
         config.setTimeout("1s");

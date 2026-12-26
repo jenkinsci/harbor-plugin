@@ -3,10 +3,13 @@ package io.jenkins.plugins.harbor.action;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Policy;
+import com.github.benmanes.caffeine.cache.stats.CacheStats;
 import hudson.Extension;
 import hudson.model.RootAction;
 import hudson.model.UnprotectedRootAction;
 import hudson.security.csrf.CrumbExclusion;
+import io.jenkins.plugins.harbor.action.model.EventType;
 import io.jenkins.plugins.harbor.action.model.WebhookEventPayload;
 import io.jenkins.plugins.harbor.service.WebhookRateLimiter;
 import io.jenkins.plugins.harbor.service.WebhookRegistry;
@@ -14,9 +17,13 @@ import io.jenkins.plugins.harbor.util.JsonParser;
 import io.jenkins.plugins.harbor.webhook.WebhookAuthenticator;
 import java.io.IOException;
 import java.io.Reader;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.servlet.FilterChain;
@@ -39,11 +46,14 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
     private static final int PAYLOAD_TOO_LARGE = 413;
     private static final int TOO_MANY_REQUESTS = 429;
     private static final int MAX_REQUESTS_PER_MINUTE = 600;
-    private static final Cache<String, HarborWebhookEvent> eventCache = Caffeine.newBuilder()
+    private static final Object EVENT_CACHE_LOCK = new Object();
+    private static final Cache<String, HarborWebhookEvent> rawEventCache = Caffeine.newBuilder()
             .expireAfterWrite(2, TimeUnit.HOURS)
             .maximumSize(MAX_CACHED_EVENTS)
             .recordStats()
             .build();
+    private static final Cache<String, HarborWebhookEvent> eventCache =
+            new SynchronizedCache<>(rawEventCache, EVENT_CACHE_LOCK);
     private final transient WebhookRegistry registry = new WebhookRegistry();
     private final transient WebhookRateLimiter rateLimiter =
             new WebhookRateLimiter(MAX_REQUESTS_PER_MINUTE, TimeUnit.MINUTES.toMillis(1));
@@ -60,6 +70,18 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
 
     public static Cache<String, HarborWebhookEvent> getEventCache() {
         return eventCache;
+    }
+
+    /**
+     * Shared lock that serializes webhook event cache updates with the execution's atomic
+     * "latest event check + completion state transition" so a superseded event can never complete
+     * a build after a newer event has replaced it in the cache.
+     *
+     * <p>Lock order: {@code EVENT_CACHE_LOCK} must always be acquired before an execution's
+     * {@code this} monitor, never the other way around.
+     */
+    public static Object getEventCacheLock() {
+        return EVENT_CACHE_LOCK;
     }
 
     /**
@@ -106,8 +128,13 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
         try {
             WebhookEventPayload webhookEventPayload = JsonParser.toJava(payload, WebhookEventPayload.class);
             HarborWebhookEvent harborWebhookEvent = new HarborWebhookEvent(webhookEventPayload);
-            for (String digest : harborWebhookEvent.getResourceDigests()) {
-                eventCache.put(digest, harborWebhookEvent);
+            // Only terminal scan events are meaningful to waiting steps. Caching other event
+            // types (PULL_ARTIFACT, PUSH_ARTIFACT, DELETE_ARTIFACT, ...) would overwrite an
+            // in-flight SCANNING_COMPLETED and cause it to be discarded as superseded.
+            if (webhookEventPayload.getType() == EventType.SCANNING_COMPLETED) {
+                for (String digest : harborWebhookEvent.getResourceDigests()) {
+                    eventCache.put(digest, harborWebhookEvent);
+                }
             }
             if (logger.isLoggable(Level.FINE)) {
                 logger.fine("Accepted Harbor webhook event type="
@@ -219,5 +246,120 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
 
     private static final class PayloadTooLargeException extends IOException {
         private static final long serialVersionUID = 1L;
+    }
+
+    private static final class SynchronizedCache<K, V> implements Cache<K, V> {
+        private final Cache<K, V> delegate;
+        private final Object lock;
+
+        private SynchronizedCache(Cache<K, V> delegate, Object lock) {
+            this.delegate = delegate;
+            this.lock = lock;
+        }
+
+        @Override
+        public V getIfPresent(K key) {
+            synchronized (lock) {
+                return delegate.getIfPresent(key);
+            }
+        }
+
+        @Override
+        public V get(K key, Function<? super K, ? extends V> mappingFunction) {
+            synchronized (lock) {
+                return delegate.get(key, mappingFunction);
+            }
+        }
+
+        @Override
+        public Map<K, V> getAllPresent(Iterable<? extends K> keys) {
+            synchronized (lock) {
+                return delegate.getAllPresent(keys);
+            }
+        }
+
+        @Override
+        public Map<K, V> getAll(
+                Iterable<? extends K> keys,
+                Function<? super Set<? extends K>, ? extends Map<? extends K, ? extends V>> mappingFunction) {
+            synchronized (lock) {
+                return delegate.getAll(keys, mappingFunction);
+            }
+        }
+
+        @Override
+        public void put(K key, V value) {
+            synchronized (lock) {
+                delegate.put(key, value);
+            }
+        }
+
+        @Override
+        public void putAll(Map<? extends K, ? extends V> map) {
+            synchronized (lock) {
+                delegate.putAll(map);
+            }
+        }
+
+        @Override
+        public void invalidate(K key) {
+            synchronized (lock) {
+                delegate.invalidate(key);
+            }
+        }
+
+        @Override
+        public void invalidateAll(Iterable<? extends K> keys) {
+            synchronized (lock) {
+                delegate.invalidateAll(keys);
+            }
+        }
+
+        @Override
+        public void invalidateAll() {
+            synchronized (lock) {
+                delegate.invalidateAll();
+            }
+        }
+
+        @Override
+        public long estimatedSize() {
+            synchronized (lock) {
+                return delegate.estimatedSize();
+            }
+        }
+
+        @Override
+        public CacheStats stats() {
+            synchronized (lock) {
+                return delegate.stats();
+            }
+        }
+
+        /**
+         * Returns the delegate's live map view. The returned map is not guarded by the cache lock,
+         * so callers that need atomicity with cache updates must synchronize on
+         * {@link HarborWebHookAction#getEventCacheLock()} themselves; prefer the cache methods above.
+         */
+        @Override
+        public ConcurrentMap<K, V> asMap() {
+            synchronized (lock) {
+                return delegate.asMap();
+            }
+        }
+
+        @Override
+        public void cleanUp() {
+            synchronized (lock) {
+                delegate.cleanUp();
+            }
+        }
+
+        @Override
+        public Policy<K, V> policy() {
+            synchronized (lock) {
+                return delegate.policy();
+            }
+        }
     }
 }

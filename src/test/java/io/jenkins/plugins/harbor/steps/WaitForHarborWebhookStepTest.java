@@ -3,7 +3,6 @@ package io.jenkins.plugins.harbor.steps;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
@@ -12,6 +11,7 @@ import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
 import hudson.util.Secret;
 import io.jenkins.plugins.harbor.action.HarborScanReportAction;
 import io.jenkins.plugins.harbor.action.HarborWebHookAction;
+import io.jenkins.plugins.harbor.action.HarborWebhookEvent;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import io.jenkins.plugins.harbor.configuration.HarborServer;
@@ -403,7 +403,7 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
-    public void webhookCacheIsBoundedAndConsumedAfterTerminalDecision() throws Exception {
+    public void webhookCacheIsBoundedAndRetainedForOtherBuilds() throws Exception {
         assertEquals(
                 HarborWebHookAction.MAX_CACHED_EVENTS,
                 HarborWebHookAction.getEventCache().policy().eviction().get().getMaximum());
@@ -416,7 +416,9 @@ public class WaitForHarborWebhookStepTest {
         assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(fixture, null, null));
         WorkflowRun run = runFuture.get(30, TimeUnit.SECONDS);
         jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
-        assertNull(HarborWebHookAction.getEventCache().getIfPresent(DIGEST));
+        assertNotNull(
+                HarborWebHookAction.getEventCache().getIfPresent(DIGEST),
+                "completing one build must not remove the shared digest event for other builds");
         assertEquals(1, run.getActions(HarborScanReportAction.class).size());
 
         // Duplicate delivery is accepted idempotently and does not add another report or listener.
@@ -721,6 +723,150 @@ public class WaitForHarborWebhookStepTest {
     }
 
     @Test
+    public void webhookHandlingDoesNotBlockTheHttpRequestThread() throws Exception {
+        CountDownLatch findingsStarted = new CountDownLatch(1);
+        CountDownLatch releaseFindings = new CountDownLatch(1);
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if (request.getPath().endsWith("/additions/vulnerabilities")) {
+                    findingsStarted.countDown();
+                    try {
+                        releaseFindings.await(15, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new MockResponse()
+                            .setResponseCode(200)
+                            .setBody(findingsResponse())
+                            .addHeader("Content-Type", "application/json");
+                }
+                return new MockResponse()
+                        .setResponseCode(200)
+                        .setBody(mimeArtifactResponse(MIME_TYPE_V11, "Running", "None", true))
+                        .addHeader("Content-Type", "application/json");
+            }
+        });
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "15s", null, "0", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        assertNotNull(server.takeRequest(10, TimeUnit.SECONDS));
+        waitForLog(job, "Waiting for Harbor scan result", 10_000L);
+
+        String fixture = readFixture("webhook-scanning-completed.json");
+        long started = System.nanoTime();
+        int status = postWebhookResponseCode(fixture, null, null);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        try {
+            assertEquals(HttpURLConnection.HTTP_OK, status);
+            assertTrue(elapsedMillis < 3000, "webhook POST blocked for " + elapsedMillis + "ms");
+            assertTrue(findingsStarted.await(5, TimeUnit.SECONDS), "findings fetch should start asynchronously");
+        } finally {
+            releaseFindings.countDown();
+        }
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals(ReportDecision.FAILED.name(), report.getDecision());
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void supersededWebhookEventIsDiscardedBeforeCompletion() throws Exception {
+        CountDownLatch findingsStarted = new CountDownLatch(1);
+        CountDownLatch releaseFindings = new CountDownLatch(1);
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if (request.getPath().endsWith("/additions/vulnerabilities")) {
+                    findingsStarted.countDown();
+                    try {
+                        releaseFindings.await(15, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new MockResponse()
+                            .setResponseCode(200)
+                            .setBody(findingsResponse())
+                            .addHeader("Content-Type", "application/json");
+                }
+                return new MockResponse()
+                        .setResponseCode(200)
+                        .setBody(mimeArtifactResponse(MIME_TYPE_V11, "Running", "None", true))
+                        .addHeader("Content-Type", "application/json");
+            }
+        });
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "15s", null, "0", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        assertNotNull(server.takeRequest(10, TimeUnit.SECONDS));
+        waitForLog(job, "Waiting for Harbor scan result", 10_000L);
+
+        String first = readFixture("webhook-scanning-completed.json");
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(first, null, null));
+        assertTrue(findingsStarted.await(5, TimeUnit.SECONDS), "first webhook should start findings fetch");
+
+        String second = first.replace("\"severity\": \"High\"", "\"severity\": \"Low\"");
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(second, null, null));
+        releaseFindings.countDown();
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatusSuccess(run);
+        jenkins.assertLogContains("scan completed. Severity is Low", run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void unrelatedWebhookEventDoesNotSupersedeInFlightScanEvent() throws Exception {
+        CountDownLatch findingsStarted = new CountDownLatch(1);
+        CountDownLatch releaseFindings = new CountDownLatch(1);
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if (request.getPath().endsWith("/additions/vulnerabilities")) {
+                    findingsStarted.countDown();
+                    try {
+                        releaseFindings.await(15, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new MockResponse()
+                            .setResponseCode(200)
+                            .setBody(findingsResponse())
+                            .addHeader("Content-Type", "application/json");
+                }
+                return new MockResponse()
+                        .setResponseCode(200)
+                        .setBody(mimeArtifactResponse(MIME_TYPE_V11, "Running", "None", true))
+                        .addHeader("Content-Type", "application/json");
+            }
+        });
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "15s", null, "0", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        assertNotNull(server.takeRequest(10, TimeUnit.SECONDS));
+        waitForLog(job, "Waiting for Harbor scan result", 10_000L);
+
+        String scanCompleted = readFixture("webhook-scanning-completed.json");
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(scanCompleted, null, null));
+        assertTrue(findingsStarted.await(5, TimeUnit.SECONDS), "scan event should start findings fetch");
+
+        String pullArtifact =
+                "{\"type\":\"PULL_ARTIFACT\",\"event_data\":{\"resources\":[{\"digest\":\"" + DIGEST + "\"}]}}";
+        assertEquals(HttpURLConnection.HTTP_OK, postWebhookResponseCode(pullArtifact, null, null));
+        releaseFindings.countDown();
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("scan completed. Severity is High", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
     public void multiResourceWebhookCompletesOnceWithHighestSeverity() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
         WorkflowJob job = createPipelineJob("High", true);
@@ -737,6 +883,35 @@ public class WaitForHarborWebhookStepTest {
         HarborScanReportAction action = run.getAction(HarborScanReportAction.class);
         assertNotNull(action);
         assertEquals("Critical", action.getSeverity());
+    }
+
+    @Test
+    public void pollConsumesCachedWebhookEventWhenAsyncDispatchWasMissed() throws Exception {
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse()
+                        .setResponseCode(200)
+                        .setBody(artifactResponse("Running", "None"))
+                        .addHeader("Content-Type", "application/json");
+            }
+        });
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "10s", null, "200ms", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        waitForLog(job, "Waiting for Harbor scan result", 10_000L);
+
+        io.jenkins.plugins.harbor.action.model.WebhookEventPayload payload =
+                io.jenkins.plugins.harbor.util.JsonParser.toJava(
+                        readFixture("webhook-scanning-completed.json"),
+                        io.jenkins.plugins.harbor.action.model.WebhookEventPayload.class);
+        HarborWebHookAction.getEventCache().put(DIGEST, new HarborWebhookEvent(payload));
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+        jenkins.assertLogContains("scan completed. Severity is High", run);
+        jenkins.assertLogContains("Harbor scan failed the security policy", run);
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
     }
 
     @Test

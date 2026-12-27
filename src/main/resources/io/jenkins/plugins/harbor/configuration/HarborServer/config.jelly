@@ -24,8 +24,8 @@
         <f:entry title="${%pollInterval}" field="pollInterval">
             <f:textbox placeholder="${%globalDefaultPlaceholder}"/>
         </f:entry>
-        <f:entry title="${%abortPipeline}" field="abortPipeline">
-            <f:checkbox default="true"/>
+        <f:entry title="${%abortPipeline}" field="abortPipelineChoice">
+            <f:select/>
         </f:entry>
         <f:entry title="${%disableHttpsCertificateCheck}" field="skipTlsVerify">
             <f:checkbox default="false"/>

@@ -128,8 +128,26 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
         this.abortPipeline = abortPipeline;
     }
 
+    /** Form value for the optional abort policy. */
+    public String getAbortPipelineChoice() {
+        return abortPipeline == null ? "" : abortPipeline.toString();
+    }
+
+    @DataBoundSetter
+    public void setAbortPipelineChoice(String choice) {
+        abortPipeline = choice == null || choice.isEmpty() ? null : Boolean.valueOf(choice);
+    }
+
     @Extension
     public static class DescriptorImpl extends Descriptor<HarborServer> {
+        public ListBoxModel doFillAbortPipelineChoiceItems() {
+            ListBoxModel items = new ListBoxModel();
+            items.add("Use built-in default", "");
+            items.add("Abort pipeline", "true");
+            items.add("Continue pipeline", "false");
+            return items;
+        }
+
         /**
          * Checks that the supplied URL is valid.
          *

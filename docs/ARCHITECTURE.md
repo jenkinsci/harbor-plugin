@@ -4,7 +4,9 @@ The Harbor Plugin follows the standard Jenkins plugin model with explicit intern
 Harbor transport, policy, and reporting logic can be tested without starting a Pipeline.
 
 The end-to-end flow is diagrammed in [`workflow.svg`](workflow.svg) (editable Excalidraw source:
-[`workflow.excalidraw`](workflow.excalidraw)).
+[`workflow.excalidraw`](workflow.excalidraw)). The Pipeline pushes an image, the plugin resolves
+the image reference and threshold, waits for the Harbor scan via webhook/polling/timeout, applies
+the severity policy, and records the console summary and scan report.
 
 ## Layers
 

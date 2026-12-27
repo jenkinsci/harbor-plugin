@@ -436,10 +436,24 @@ public class WaitForHarborWebhookStepTest {
                                 + "\"repository\":{\"name\":\"r\",\"namespace\":\"n\"}}}",
                         null,
                         null));
+        assertEquals(
+                HttpURLConnection.HTTP_BAD_REQUEST,
+                postWebhookResponseCode(
+                        "{\"type\":\"SCANNING_FAILED\",\"event_data\":{\"repository\":{\"name\":\"r\","
+                                + "\"namespace\":\"n\"},\"resources\":[{\"tag\":\"x\"}]}}",
+                        null,
+                        null));
+        assertEquals(
+                HttpURLConnection.HTTP_BAD_REQUEST,
+                postWebhookResponseCode(
+                        "{\"type\":\"SCANNING_STOPPED\",\"event_data\":{\"repository\":{\"name\":\"r\","
+                                + "\"namespace\":\"n\"},\"resources\":[{\"tag\":\"x\"}]}}",
+                        null,
+                        null));
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("not-json", null, null));
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("{}", null, null));
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("", null, null));
-        assertEquals(4, HarborWebHookAction.get().getRejectedMalformedRequests());
+        assertEquals(6, HarborWebHookAction.get().getRejectedMalformedRequests());
     }
 
     @Test
@@ -1252,8 +1266,9 @@ public class WaitForHarborWebhookStepTest {
     }
 
     private static String terminalScanWebhook(String eventType) {
-        return "{\"type\":\"" + eventType + "\",\"event_data\":{\"resources\":[{\"digest\":\"" + DIGEST
-                + "\",\"tag\":\"22.04\"}]}}";
+        return "{\"type\":\"" + eventType
+                + "\",\"event_data\":{\"repository\":{\"name\":\"ubuntu\",\"namespace\":\"library\"},"
+                + "\"resources\":[{\"digest\":\"" + DIGEST + "\",\"tag\":\"22.04\"}]}}";
     }
 
     private static String multiResourceWebhook() {

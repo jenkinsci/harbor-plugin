@@ -77,9 +77,9 @@ dependency repository (`~/.m2/repository`) so `JenkinsRule` can locate the Jenki
      - Webhook Secret: `harbor_webhook_secret`
      - Default acceptable severity: optional override
      - Disable Https Certificate Check: only for self-signed certificates in a test lab
-3. In Harbor, create a project with auto-scan enabled and a webhook policy for
-   `SCANNING_COMPLETED` pointing to `http://<jenkins-host>/harbor-webhook/` with Auth Header
-   `Bearer <secret>`.
+3. In Harbor, create a project with auto-scan enabled and a webhook policy that subscribes to
+   `SCANNING_COMPLETED`, `SCANNING_FAILED`, and `SCANNING_STOPPED`, pointing to
+   `http://<jenkins-host>/harbor-webhook/` with Auth Header `Bearer <secret>`.
 4. Run `src/test/pipeline/Jenkinsfile.groovy` (failure path with `nginx:1.14` and threshold
    `Medium`) or `src/test/pipeline/Jenkinsfile.success.groovy` (success path with a `scratch`
    image and threshold `High`) as a Pipeline job. These fixtures expect:

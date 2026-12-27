@@ -73,7 +73,9 @@ failure/success paths, and JSON/SARIF report assertions.
   addition); responses are capped at 10 MiB to bound controller memory and stored findings are
   truncated to 200 with `findingsTruncated`.
 - Projects must enable automatic scanning (or trigger scans manually) and configure a Harbor
-  webhook policy for `SCANNING_COMPLETED` events if the pipeline should wait for a webhook.
+  webhook policy for all terminal scan events (`SCANNING_COMPLETED`, `SCANNING_FAILED`, and
+  `SCANNING_STOPPED`) if the pipeline should wait for a webhook. Failed and stopped events
+  represent terminal scan outcomes; completed events carry the result used for severity evaluation.
 
 ## Installation
 
@@ -258,7 +260,8 @@ Harbor scan failed the security policy for 'harbor.example.com/beijing/alpine-te
 The step first checks the Harbor API for an existing scan result. Transient Harbor API failures
 (HTTP 429/5xx and IO/timeouts) are retried with bounded backoff before failing the build. If the
 scan is still pending the pipeline pauses and waits for Harbor to deliver a
-`SCANNING_COMPLETED` webhook to Jenkins. While paused, the step also re-queries Harbor every
+terminal scan webhook (`SCANNING_COMPLETED`, `SCANNING_FAILED`, or `SCANNING_STOPPED`) to Jenkins.
+While paused, the step also re-queries Harbor every
 `pollInterval` (default `30s`) so a lost or misconfigured webhook does not hang the build until
 `timeout`. A blank `pollInterval` inherits the Harbor server setting, then the
 global default; set it explicitly to `0` to disable polling.
@@ -273,7 +276,8 @@ global default; set it explicitly to `0` to disable polling.
 
    Keep the trailing slash. If Harbor strips the trailing slash, add a query string such as
    `http://<jenkins-url>/harbor-webhook/?harbor=1` so the POST target keeps the slash.
-4. Select the `SCANNING_COMPLETED` event (Default payload format).
+4. Subscribe to all three terminal scan events: `SCANNING_COMPLETED`, `SCANNING_FAILED`, and
+   `SCANNING_STOPPED` (Default payload format).
 5. Set the **Auth Header** to `Bearer <secret>` where `<secret>` is the value of the Jenkins
    Secret text credential selected as **Webhook Secret** on the Harbor server configuration.
 
@@ -360,7 +364,7 @@ for the integration decision.
 | --- | --- |
 | Build stays paused and fails with `Timed out waiting for Harbor scan result` | Scanning is disabled for the project, the webhook policy is missing or points to the wrong URL, the webhook request was rejected, or polling is disabled (`pollInterval` is explicitly `0`) and the webhook never arrived. When Harbor has no scan overview for the artifact the build log now explains why (project auto-scan setting, artifact URL, and the manual scan trigger API); re-pushing an unchanged digest/tag does not trigger a new Harbor scan. Check the Harbor project webhook delivery log and the Jenkins system log; increase `timeout` if scans are slow. |
 | Harbor webhook deliveries receive `401` | A webhook secret is configured on a Harbor server record, but the request token is missing or does not match a configured Secret text credential. Verify the Harbor target **Auth Header** and the credential selected as **Webhook Secret**. |
-| Harbor webhook deliveries receive `400` | The payload is not a valid Harbor `SCANNING_COMPLETED` event or is missing the repository/resources/digest fields. Verify the Harbor webhook payload format is **Default**. |
+| Harbor webhook deliveries receive `400` | The payload is not a valid terminal scan event (`SCANNING_COMPLETED`, `SCANNING_FAILED`, or `SCANNING_STOPPED`) or is missing the repository/resources/digest fields. Verify the Harbor webhook payload format is **Default**. |
 | Harbor webhook deliveries receive `413` | The payload exceeded the 1 MiB limit. |
 | `Cannot resolve image name or digest` | Provide `fullImageName` explicitly or ensure the build console contains Docker BuildKit naming/digest output. |
 | HTTP 404 from Harbor API | The Harbor **Base URL** is missing `/api/v2.0`, or the credential cannot read the project/repository. |

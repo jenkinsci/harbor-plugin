@@ -436,10 +436,24 @@ public class WaitForHarborWebhookStepTest {
                                 + "\"repository\":{\"name\":\"r\",\"namespace\":\"n\"}}}",
                         null,
                         null));
+        assertEquals(
+                HttpURLConnection.HTTP_BAD_REQUEST,
+                postWebhookResponseCode(
+                        "{\"type\":\"SCANNING_FAILED\",\"event_data\":{\"repository\":{\"name\":\"r\","
+                                + "\"namespace\":\"n\"},\"resources\":[{\"tag\":\"x\"}]}}",
+                        null,
+                        null));
+        assertEquals(
+                HttpURLConnection.HTTP_BAD_REQUEST,
+                postWebhookResponseCode(
+                        "{\"type\":\"SCANNING_STOPPED\",\"event_data\":{\"repository\":{\"name\":\"r\","
+                                + "\"namespace\":\"n\"},\"resources\":[{\"tag\":\"x\"}]}}",
+                        null,
+                        null));
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("not-json", null, null));
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("{}", null, null));
         assertEquals(HttpURLConnection.HTTP_BAD_REQUEST, postWebhookResponseCode("", null, null));
-        assertEquals(4, HarborWebHookAction.get().getRejectedMalformedRequests());
+        assertEquals(6, HarborWebHookAction.get().getRejectedMalformedRequests());
     }
 
     @Test
@@ -791,6 +805,63 @@ public class WaitForHarborWebhookStepTest {
         HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
         assertNotNull(report);
         assertEquals(ReportDecision.FAILED.name(), report.getDecision());
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void scanningFailedWebhookFailsPausedPipelineWhenPollingDisabled() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "15s", null, "0", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        assertNotNull(server.takeRequest(10, TimeUnit.SECONDS));
+        waitForLog(job, "Waiting for Harbor scan result", 10_000L);
+
+        assertEquals(
+                HttpURLConnection.HTTP_OK, postWebhookResponseCode(terminalScanWebhook("SCANNING_FAILED"), null, null));
+
+        HarborWebhookEvent cached = HarborWebHookAction.getEventCache().getIfPresent(DIGEST);
+        assertNotNull(cached);
+        assertEquals(
+                "SCANNING_FAILED", cached.getWebhookEventPayload().getType().getEventType());
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals("Error", report.getScanStatus());
+        assertEquals(ReportDecision.ERROR.name(), report.getDecision());
+        assertEquals(1, server.getRequestCount(), "polling should remain disabled");
+        assertEquals(0, HarborWebHookAction.get().getListenerCount());
+    }
+
+    @Test
+    public void scanningStoppedWebhookFailsPausedPipelineWhenPollingDisabled() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody(artifactResponse("Running", "None")));
+
+        WorkflowJob job = createPipelineJob(pipelineScript("High", true, "15s", null, "0", null));
+        Future<WorkflowRun> runFuture = job.scheduleBuild2(0);
+        assertNotNull(server.takeRequest(10, TimeUnit.SECONDS));
+        waitForLog(job, "Waiting for Harbor scan result", 10_000L);
+
+        assertEquals(
+                HttpURLConnection.HTTP_OK,
+                postWebhookResponseCode(terminalScanWebhook("SCANNING_STOPPED"), null, null));
+
+        HarborWebhookEvent cached = HarborWebHookAction.getEventCache().getIfPresent(DIGEST);
+        assertNotNull(cached);
+        assertEquals(
+                "SCANNING_STOPPED", cached.getWebhookEventPayload().getType().getEventType());
+
+        WorkflowRun run = runFuture.get(15, TimeUnit.SECONDS);
+        jenkins.assertBuildStatus(hudson.model.Result.FAILURE, run);
+
+        HarborScanReportAction report = run.getAction(HarborScanReportAction.class);
+        assertNotNull(report);
+        assertEquals("Stopped", report.getScanStatus());
+        assertEquals(ReportDecision.ERROR.name(), report.getDecision());
+        assertEquals(1, server.getRequestCount(), "polling should remain disabled");
         assertEquals(0, HarborWebHookAction.get().getListenerCount());
     }
 
@@ -1192,6 +1263,12 @@ public class WaitForHarborWebhookStepTest {
         int status = connection.getResponseCode();
         connection.disconnect();
         return status;
+    }
+
+    private static String terminalScanWebhook(String eventType) {
+        return "{\"type\":\"" + eventType
+                + "\",\"event_data\":{\"repository\":{\"name\":\"ubuntu\",\"namespace\":\"library\"},"
+                + "\"resources\":[{\"digest\":\"" + DIGEST + "\",\"tag\":\"22.04\"}]}}";
     }
 
     private static String multiResourceWebhook() {

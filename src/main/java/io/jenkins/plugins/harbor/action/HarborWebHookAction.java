@@ -9,7 +9,6 @@ import hudson.Extension;
 import hudson.model.RootAction;
 import hudson.model.UnprotectedRootAction;
 import hudson.security.csrf.CrumbExclusion;
-import io.jenkins.plugins.harbor.action.model.EventType;
 import io.jenkins.plugins.harbor.action.model.WebhookEventPayload;
 import io.jenkins.plugins.harbor.service.WebhookRateLimiter;
 import io.jenkins.plugins.harbor.service.WebhookRegistry;
@@ -129,9 +128,9 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
             WebhookEventPayload webhookEventPayload = JsonParser.toJava(payload, WebhookEventPayload.class);
             HarborWebhookEvent harborWebhookEvent = new HarborWebhookEvent(webhookEventPayload);
             // Only terminal scan events are meaningful to waiting steps. Caching other event
-            // types (PULL_ARTIFACT, PUSH_ARTIFACT, DELETE_ARTIFACT, ...) would overwrite an
-            // in-flight SCANNING_COMPLETED and cause it to be discarded as superseded.
-            if (webhookEventPayload.getType() == EventType.SCANNING_COMPLETED) {
+            // types (PULL_ARTIFACT, PUSH_ARTIFACT, DELETE_ARTIFACT, ...) could overwrite an
+            // in-flight terminal scan event and cause it to be discarded as superseded.
+            if (webhookEventPayload.getType().isTerminalScanEvent()) {
                 for (String digest : harborWebhookEvent.getResourceDigests()) {
                     eventCache.put(digest, harborWebhookEvent);
                 }

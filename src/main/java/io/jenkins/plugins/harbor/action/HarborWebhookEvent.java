@@ -1,7 +1,6 @@
 package io.jenkins.plugins.harbor.action;
 
 import io.jenkins.plugins.harbor.action.model.EventData;
-import io.jenkins.plugins.harbor.action.model.EventType;
 import io.jenkins.plugins.harbor.action.model.Repository;
 import io.jenkins.plugins.harbor.action.model.Resource;
 import io.jenkins.plugins.harbor.action.model.WebhookEventPayload;
@@ -65,7 +64,7 @@ public class HarborWebhookEvent {
         if (data == null) {
             throw new IllegalArgumentException("Webhook payload event_data is required");
         }
-        if (payload.getType() == EventType.SCANNING_COMPLETED) {
+        if (payload.getType().isTerminalScanEvent()) {
             Repository repository = data.getRepository();
             if (repository == null || isBlank(repository.getName()) || isBlank(repository.getNamespace())) {
                 throw new IllegalArgumentException("Webhook payload repository is required for scan events");

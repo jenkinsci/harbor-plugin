@@ -117,7 +117,9 @@ compatibility.
 
 ### Webhook delivery
 
-1. Harbor POSTs to `/harbor-webhook/` (Default payload format, `SCANNING_COMPLETED`).
+1. Harbor POSTs to `/harbor-webhook/` using the Default payload format. Configure the policy to
+   send all terminal scan events: `SCANNING_COMPLETED`, `SCANNING_FAILED`, and
+   `SCANNING_STOPPED`.
 2. `HarborWebHookAction` authenticates the request, enforces the 1 MiB payload cap, parses JSON,
    validates required fields, caches the event for each resource digest, and dispatches.
 3. Each paused execution ignores events for other digests or event types. Matching resources for

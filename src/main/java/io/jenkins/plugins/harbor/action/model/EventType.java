@@ -30,4 +30,8 @@ public enum EventType {
     public String getEventType() {
         return eventType;
     }
+
+    public boolean isTerminalScanEvent() {
+        return this == SCANNING_FAILED || this == SCANNING_STOPPED || this == SCANNING_COMPLETED;
+    }
 }

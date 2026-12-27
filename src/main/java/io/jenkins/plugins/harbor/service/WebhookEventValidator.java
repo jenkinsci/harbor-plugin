@@ -10,14 +10,15 @@ public final class WebhookEventValidator {
     private WebhookEventValidator() {}
 
     /**
-     * @return {@code null} when the event is a valid {@code SCANNING_COMPLETED} event for the given
-     *     digest, otherwise a short validation error message
+     * @return {@code null} when the event is a valid terminal scan event for the given digest,
+     *     otherwise a short validation error message
      */
     public static String validationError(HarborWebhookEvent event, String imageDigest) {
         if (event == null || event.getWebhookEventPayload() == null) {
             return "Webhook payload is required";
         }
-        if (event.getWebhookEventPayload().getType() != EventType.SCANNING_COMPLETED) {
+        EventType eventType = event.getWebhookEventPayload().getType();
+        if (eventType == null || !eventType.isTerminalScanEvent()) {
             return "Unsupported Harbor webhook event type";
         }
         try {

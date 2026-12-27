@@ -101,6 +101,17 @@ class WebhookSecurityTest {
                         "{\"type\":\"SCANNING_COMPLETED\",\"event_data\":{\"repository\":{\"name\":\"\","
                                 + "\"namespace\":\"n\"},\"resources\":[{\"digest\":\"sha256:abc\"}]}}",
                         WebhookEventPayload.class)));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new HarborWebhookEvent(JsonParser.toJava(
+                        "{\"type\":\"SCANNING_FAILED\",\"event_data\":{\"repository\":{\"name\":\"r\","
+                                + "\"namespace\":\"n\"},\"resources\":[{}]}}",
+                        WebhookEventPayload.class)));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new HarborWebhookEvent(JsonParser.toJava(
+                        "{\"type\":\"SCANNING_STOPPED\",\"event_data\":{\"resources\":[{\"digest\":\"sha256:abc\"}]}}",
+                        WebhookEventPayload.class)));
     }
 
     @Test

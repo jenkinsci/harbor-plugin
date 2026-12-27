@@ -3,13 +3,21 @@ package io.jenkins.plugins.harbor.configuration;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.Properties;
 import org.htmlunit.html.HtmlPage;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 import org.jvnet.localizer.LocaleProvider;
+import org.kohsuke.stapler.WebApp;
+import org.kohsuke.stapler.jelly.JellyFacet;
+import org.kohsuke.stapler.jelly.ResourceBundle;
+import org.kohsuke.stapler.jelly.ResourceBundleFactory;
 
 @WithJenkins
 public class JellyLocalizationTest {
@@ -70,6 +78,7 @@ public class JellyLocalizationTest {
                 new HarborServer("local", "https://harbor.example.com/api/v2.0", null, false, false)));
         config.save();
 
+        installFrenchFixture(j);
         LocaleProvider previousProvider = LocaleProvider.getProvider();
         LocaleProvider.setProvider(new LocaleProvider() {
             @Override
@@ -94,5 +103,33 @@ public class JellyLocalizationTest {
         } finally {
             LocaleProvider.setProvider(previousProvider);
         }
+    }
+
+    /**
+     * Stapler only looks for locale bundles beside the Jelly view, so the partial French fixture in
+     * src/test/resources has to be layered on explicitly to stay out of the released plugin.
+     */
+    private static void installFrenchFixture(JenkinsRule j) {
+        WebApp.get(j.jenkins.getServletContext()).getFacet(JellyFacet.class).resourceBundleFactory =
+                new ResourceBundleFactory() {
+                    @Override
+                    public ResourceBundle create(String baseName) {
+                        return new ResourceBundle(baseName) {
+                            @Override
+                            protected Properties wrapUp(String locale, Properties props) {
+                                if ("fr".equals(locale)
+                                        && baseName.endsWith("/HarborPluginGlobalConfiguration/config")) {
+                                    try (InputStream in = HarborPluginGlobalConfiguration.class.getResourceAsStream(
+                                            "HarborPluginGlobalConfiguration/config_fr.properties")) {
+                                        props.load(in);
+                                    } catch (IOException e) {
+                                        throw new UncheckedIOException(e);
+                                    }
+                                }
+                                return props;
+                            }
+                        };
+                    }
+                };
     }
 }

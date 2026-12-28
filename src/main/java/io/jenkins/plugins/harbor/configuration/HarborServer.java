@@ -99,6 +99,16 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
         this.severity = severity;
     }
 
+    /** Form value for the optional severity override. */
+    public String getSeverityChoice() {
+        return severity == null ? "" : severity.getSeverity();
+    }
+
+    @DataBoundSetter
+    public void setSeverityChoice(String choice) {
+        severity = choice == null || choice.isBlank() ? null : Severity.valueOf(choice);
+    }
+
     /** Optional per-server timeout override; {@code null} uses the global default. */
     public String getTimeout() {
         return timeout;
@@ -193,6 +203,11 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
                             StringCredentials.class,
                             Collections.emptyList(),
                             CredentialsMatchers.always());
+        }
+
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
+        public ListBoxModel doFillSeverityChoiceItems() {
+            return doFillSeverityItems(null);
         }
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})

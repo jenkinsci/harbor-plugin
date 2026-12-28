@@ -10,6 +10,7 @@ import hudson.security.AccessDeniedException3;
 import hudson.security.PermissionGroup;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
+import io.jenkins.plugins.harbor.configuration.HarborServer;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -41,12 +42,22 @@ public class HarborPermissionTest {
             assertTrue(HarborPluginGlobalConfiguration.get()
                     .doFillSeverityItems(null)
                     .isEmpty());
+            assertTrue(j.jenkins
+                    .getDescriptorByType(HarborServer.DescriptorImpl.class)
+                    .doFillAbortPipelineChoiceItems()
+                    .isEmpty());
         }
 
         // The granted user sees the severity choices.
         try (ACLContext ctx = ACL.as2(authentication("harbor-admin"))) {
             ListBoxModel items = HarborPluginGlobalConfiguration.get().doFillSeverityItems(null);
             assertEquals(5, items.size());
+            assertEquals(
+                    3,
+                    j.jenkins
+                            .getDescriptorByType(HarborServer.DescriptorImpl.class)
+                            .doFillAbortPipelineChoiceItems()
+                            .size());
         }
     }
 

@@ -1,6 +1,5 @@
 <div>
-    When checked (the default), the Pipeline fails with an <code>AbortException</code> if the
-    highest vulnerability severity is at or above the effective acceptable severity threshold.
-    When unchecked, the Pipeline continues even when the threshold is met; the scan result is
-    still recorded in the Harbor scan report.
+    Optional Boolean Pipeline argument. When true, a scan meeting the severity threshold
+    fails the build. When false, the report is recorded and the build continues.
+    Omitting the argument inherits the server policy, which defaults to true.
 </div>

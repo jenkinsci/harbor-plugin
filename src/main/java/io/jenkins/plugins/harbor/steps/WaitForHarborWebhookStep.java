@@ -19,6 +19,7 @@ import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import io.jenkins.plugins.harbor.configuration.HarborServer;
+import io.jenkins.plugins.harbor.util.AbortPipelineChoice;
 import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.Serializable;
 import java.util.Collections;
@@ -122,6 +123,16 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
         this.abortPipeline = abortPipeline;
     }
 
+    /** Form value for the optional abort policy. */
+    public String getAbortPipelineChoice() {
+        return abortPipeline == null ? "" : abortPipeline.toString();
+    }
+
+    @DataBoundSetter
+    public void setAbortPipelineChoice(String choice) {
+        abortPipeline = AbortPipelineChoice.parse(choice);
+    }
+
     /**
      * Maximum time to wait for the Harbor scan/webhook, for example {@code 30m}, {@code 1h}, {@code 45s}.
      * When unset, the Harbor server setting is used, then the global default (itself {@code 1h}).
@@ -155,6 +166,15 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
 
     @Extension
     public static class DescriptorImpl extends StepDescriptor {
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
+        public ListBoxModel doFillAbortPipelineChoiceItems() {
+            ListBoxModel items = new ListBoxModel();
+            items.add("Use server default", "");
+            items.add("Abort pipeline", "true");
+            items.add("Continue pipeline", "false");
+            return items;
+        }
+
         @Override
         public String getFunctionName() {
             return "waitForHarborWebHook";

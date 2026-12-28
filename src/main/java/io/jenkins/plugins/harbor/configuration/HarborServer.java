@@ -11,6 +11,7 @@ import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.security.HarborPermissions;
 import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
+import io.jenkins.plugins.harbor.util.AbortPipelineChoice;
 import java.io.Serializable;
 import java.util.Collections;
 import java.util.logging.Logger;
@@ -128,8 +129,30 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
         this.abortPipeline = abortPipeline;
     }
 
+    /** Form value for the optional abort policy. */
+    public String getAbortPipelineChoice() {
+        return abortPipeline == null ? "" : abortPipeline.toString();
+    }
+
+    @DataBoundSetter
+    public void setAbortPipelineChoice(String choice) {
+        abortPipeline = AbortPipelineChoice.parse(choice);
+    }
+
     @Extension
     public static class DescriptorImpl extends Descriptor<HarborServer> {
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
+        public ListBoxModel doFillAbortPipelineChoiceItems() {
+            if (!HarborPermissions.canConfigure()) {
+                return new ListBoxModel();
+            }
+            ListBoxModel items = new ListBoxModel();
+            items.add("Use built-in default", "");
+            items.add("Abort pipeline", "true");
+            items.add("Continue pipeline", "false");
+            return items;
+        }
+
         /**
          * Checks that the supplied URL is valid.
          *

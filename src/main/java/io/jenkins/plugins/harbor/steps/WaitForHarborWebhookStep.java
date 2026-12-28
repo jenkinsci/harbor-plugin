@@ -19,6 +19,7 @@ import hudson.util.ListBoxModel;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import io.jenkins.plugins.harbor.configuration.HarborServer;
+import io.jenkins.plugins.harbor.util.AbortPipelineChoice;
 import io.jenkins.plugins.harbor.util.DurationParser;
 import java.io.Serializable;
 import java.util.Collections;
@@ -129,7 +130,7 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
 
     @DataBoundSetter
     public void setAbortPipelineChoice(String choice) {
-        abortPipeline = choice == null || choice.isEmpty() ? null : Boolean.valueOf(choice);
+        abortPipeline = AbortPipelineChoice.parse(choice);
     }
 
     /**
@@ -165,6 +166,7 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
 
     @Extension
     public static class DescriptorImpl extends StepDescriptor {
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
         public ListBoxModel doFillAbortPipelineChoiceItems() {
             ListBoxModel items = new ListBoxModel();
             items.add("Use server default", "");

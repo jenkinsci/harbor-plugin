@@ -1,5 +1,5 @@
 <div>
-    Use the server default to inherit the Harbor server's abort policy, which defaults to
-    aborting if unset. Abort pipeline fails the build when the highest vulnerability severity
-    meets the effective threshold. Continue pipeline records the scan report and continues.
+    Optional Boolean Pipeline argument. When true, a scan meeting the severity threshold
+    fails the build. When false, the report is recorded and the build continues.
+    Omitting the argument inherits the server policy, which defaults to true.
 </div>

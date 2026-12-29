@@ -43,6 +43,17 @@ class ScanDecisionAggregatorTest {
     }
 
     @Test
+    void waitsForEveryResourceBeforeSelectingSuccess() {
+        ScanOutcome success = outcome(ScanStatus.SUCCESS, Severity.Low);
+        ScanOutcome running = outcome(ScanStatus.RUNNING, Severity.Unknown);
+        ScanOutcome failed = outcome(ScanStatus.ERROR, Severity.Unknown);
+
+        assertNull(ScanDecisionAggregator.select(Arrays.asList(success, running)));
+        assertNull(ScanDecisionAggregator.select(Arrays.asList(running, success)));
+        assertEquals(failed, ScanDecisionAggregator.select(Arrays.asList(success, running, failed)));
+    }
+
+    @Test
     void severityRankFollowsExplicitOrderWithUnknownAndNullFailingSafe() {
         assertEquals(0, ScanDecisionAggregator.severityRank(Severity.None));
         assertEquals(1, ScanDecisionAggregator.severityRank(Severity.Negligible));

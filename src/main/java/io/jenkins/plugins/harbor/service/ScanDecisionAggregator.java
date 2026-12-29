@@ -24,6 +24,13 @@ public final class ScanDecisionAggregator {
                 return outcome;
             }
         }
+        for (ScanOutcome outcome : outcomes) {
+            if (outcome != null
+                    && outcome.getScanStatus() != null
+                    && outcome.getScanStatus().isPending()) {
+                return null;
+            }
+        }
         ScanOutcome aggregate = null;
         for (ScanOutcome outcome : outcomes) {
             if (outcome != null && outcome.getScanStatus() == ScanStatus.SUCCESS) {

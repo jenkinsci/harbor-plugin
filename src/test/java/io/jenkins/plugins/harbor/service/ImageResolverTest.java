@@ -58,6 +58,30 @@ class ImageResolverTest {
     }
 
     @Test
+    void doesNotUseAnotherBuildkitStepDigestForTheLastImage() {
+        String firstDigest = "sha256:" + "a".repeat(64);
+        String secondDigest = "sha256:" + "b".repeat(64);
+        var image = ImageResolver.parseConsoleLines(Arrays.asList(
+                "#10 writing image " + firstDigest + " done",
+                "#12 writing image " + secondDigest + " done",
+                "#12 naming to registry.example.com/team/second:1 done",
+                "#10 naming to registry.example.com/team/first:1 done",
+                "#12 writing image " + secondDigest + " done"));
+        assertEquals("registry.example.com/team/first:1", image.getImageName());
+        assertEquals(firstDigest, image.getImageDigest());
+    }
+
+    @Test
+    void leavesDigestUnsetWhenLastImageHasNoMatchingBuildkitStep() {
+        var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
+                "#10 writing image sha256:aaaa done",
+                "#10 naming to registry.example.com/team/first:1 done",
+                "#12 naming to registry.example.com/team/second:1 done"));
+        assertEquals("registry.example.com/team/second:1", info.imageName);
+        assertNull(info.imageDigest);
+    }
+
+    @Test
     void parsesDockerInspectJsonArray() {
         String output =
                 "[\"registry.example.com:8443/team/app@sha256:abc\"," + "\"mirror.example.com/team/app@sha256:def\"]";

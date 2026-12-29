@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,11 +24,11 @@ import java.util.regex.Pattern;
  */
 public class ImageResolver {
     public static final int MAX_LOG_LINES = 1000;
-    private static final Pattern BUILD_IMAGE_NAME_PATTERN = Pattern.compile("#\\d+ naming to (\\S+) .*done");
+    private static final Pattern BUILD_IMAGE_NAME_PATTERN = Pattern.compile("#(\\d+) naming to (\\S+) .*done");
     private static final Pattern BUILD_IMAGE_DIGEST_PATTERN =
             Pattern.compile("(\\d+): digest: (sha256:[a-f0-9]+) size: (\\d+)");
     private static final Pattern BUILDX_IMAGE_DIGEST_PATTERN =
-            Pattern.compile("(?:#\\d+:?\\s+)?writing image (sha256:[a-f0-9]+).*done");
+            Pattern.compile("#(\\d+):?\\s+writing image (sha256:[a-f0-9]+).*done");
     private static final Pattern SHA256_DIGEST_PATTERN = Pattern.compile("sha256:[0-9a-fA-F]{64}");
 
     public ExecutableImage resolve(String fullImageName, Run<?, ?> run, Launcher launcher, EnvVars env)
@@ -111,7 +112,9 @@ public class ImageResolver {
             return null;
         }
         String foundImageName = null;
-        String foundImageDigest = null;
+        String nameStep = null;
+        String legacyDigest = null;
+        var digestsByStep = new HashMap<String, String>();
         for (String line : lines) {
             if (line == null) {
                 continue;
@@ -120,18 +123,21 @@ public class ImageResolver {
             Matcher digestMatcher = BUILD_IMAGE_DIGEST_PATTERN.matcher(line);
             Matcher buildxDigestMatcher = BUILDX_IMAGE_DIGEST_PATTERN.matcher(line);
             if (nameMatcher.find()) {
-                foundImageName = nameMatcher.group(1);
+                nameStep = nameMatcher.group(1);
+                foundImageName = nameMatcher.group(2);
+                legacyDigest = null;
             }
             if (digestMatcher.find()) {
-                foundImageDigest = digestMatcher.group(2);
+                legacyDigest = digestMatcher.group(2);
             }
             if (buildxDigestMatcher.find()) {
-                foundImageDigest = buildxDigestMatcher.group(1);
+                digestsByStep.put(buildxDigestMatcher.group(1), buildxDigestMatcher.group(2));
             }
         }
-        if (foundImageName == null && foundImageDigest == null) {
+        if (foundImageName == null) {
             return null;
         }
+        String foundImageDigest = digestsByStep.getOrDefault(nameStep, legacyDigest);
         return new ConsoleImageInfo(foundImageName, foundImageDigest);
     }
 

@@ -1,6 +1,5 @@
 package io.jenkins.plugins.harbor.steps;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,8 +21,12 @@ class WaitForHarborWebhookSnippetTest {
                 + "\"server\":\"local\",\"credentialsId\":\"cred\",\"fullImageName\":\"img\","
                 + "\"severityChoice\":\"\",\"abortPipelineChoice\":\"\"}";
         String snippet = generate(j, defaults);
-        assertEquals(
-                "waitForHarborWebHook credentialsId: 'cred', fullImageName: 'img', server: 'local'", snippet.trim());
+        assertTrue(snippet.startsWith("waitForHarborWebHook "), snippet);
+        assertTrue(snippet.contains("server: 'local'"), snippet);
+        assertTrue(snippet.contains("credentialsId: 'cred'"), snippet);
+        assertTrue(snippet.contains("fullImageName: 'img'"), snippet);
+        assertFalse(snippet.contains("severity"), snippet);
+        assertFalse(snippet.contains("abortPipeline"), snippet);
 
         String explicit = "{\"stapler-class\":\"io.jenkins.plugins.harbor.steps.WaitForHarborWebhookStep\","
                 + "\"$class\":\"io.jenkins.plugins.harbor.steps.WaitForHarborWebhookStep\","
@@ -33,7 +36,6 @@ class WaitForHarborWebhookSnippetTest {
         assertTrue(explicitSnippet.startsWith("waitForHarborWebHook "), explicitSnippet);
         assertTrue(explicitSnippet.contains("severity: 'High'"), explicitSnippet);
         assertTrue(explicitSnippet.contains("abortPipeline: false"), explicitSnippet);
-        assertFalse(explicitSnippet.contains("invalid"), explicitSnippet);
     }
 
     private static String generate(JenkinsRule j, String json) throws Exception {

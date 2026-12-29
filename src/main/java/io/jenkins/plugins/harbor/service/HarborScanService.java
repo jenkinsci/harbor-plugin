@@ -16,7 +16,6 @@ import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -40,12 +39,11 @@ public class HarborScanService {
             HarborServer server, StandardUsernamePasswordCredentials credentials, ExecutableImage image)
             throws IOException, NoSuchAlgorithmException, KeyManagementException {
         HarborClientImpl client = newClient(server, credentials);
-        Map<String, String> extraParams = new LinkedHashMap<>();
-        extraParams.put("with_scan_overview", "true");
-        extraParams.put("page_size", "15");
-        extraParams.put("page", "1");
-        Artifact artifact =
-                client.getArtifact(image.getProject(), image.getRepository(), image.getImageDigest(), extraParams);
+        Artifact artifact = client.getArtifact(
+                image.getProject(),
+                image.getRepository(),
+                image.getImageDigest(),
+                Map.of("with_scan_overview", "true"));
         if (artifact == null) {
             return null;
         }

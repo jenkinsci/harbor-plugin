@@ -17,6 +17,9 @@ import io.jenkins.plugins.harbor.client.models.NativeReportSummary;
 import io.jenkins.plugins.harbor.client.models.Repository;
 import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.client.models.VulnerabilityReport;
+import io.jenkins.plugins.harbor.configuration.HarborServer;
+import io.jenkins.plugins.harbor.domain.ExecutableImage;
+import io.jenkins.plugins.harbor.service.HarborScanService;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
@@ -111,6 +114,19 @@ public class HarborClientImplTest {
         HarborClientImpl client = new HarborClientImpl(baseUrl(), null, false, false, body.length);
         Artifact artifact = client.getArtifact("library", "ubuntu", "sha256:a1b2c3", null);
         assertEquals("sha256:a1b2c3", artifact.getDigest());
+    }
+
+    @Test
+    public void scanOutcomeRequestsOnlyArtifactOverview(JenkinsRule jenkins) throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setBody(ARTIFACT_JSON)
+                .addHeader("Content-Type", "application/json"));
+        HarborServer harbor = new HarborServer("test", baseUrl(), null, false, false);
+        ExecutableImage image = ExecutableImage.parse("registry.example.com/library/ubuntu", "sha256:a1b2c3");
+        assertTrue(new HarborScanService().fetchScanOutcome(harbor, null, image) != null);
+        String query = server.takeRequest().getPath().split("\\?", 2)[1];
+        assertEquals("with_scan_overview=true", query);
     }
 
     @Test

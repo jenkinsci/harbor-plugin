@@ -14,7 +14,7 @@
             ${%webhookSecretGuidance}
         </div>
     </f:entry>
-    <f:entry title="${%defaultAcceptableSeverity}" field="severity">
+    <f:entry title="${%defaultAcceptableSeverity}" field="severityChoice">
         <f:select/>
     </f:entry>
     <f:advanced>

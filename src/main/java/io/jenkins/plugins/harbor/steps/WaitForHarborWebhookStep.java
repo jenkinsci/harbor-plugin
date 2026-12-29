@@ -21,6 +21,7 @@ import io.jenkins.plugins.harbor.configuration.HarborPluginGlobalConfiguration;
 import io.jenkins.plugins.harbor.configuration.HarborServer;
 import io.jenkins.plugins.harbor.util.AbortPipelineChoice;
 import io.jenkins.plugins.harbor.util.DurationParser;
+import io.jenkins.plugins.harbor.util.SeverityChoice;
 import java.io.Serializable;
 import java.util.Collections;
 import java.util.Set;
@@ -86,6 +87,16 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
     @DataBoundSetter
     public void setSeverity(Severity severity) {
         this.severity = severity;
+    }
+
+    /** Form value for the optional severity override. */
+    public String getSeverityChoice() {
+        return SeverityChoice.format(severity);
+    }
+
+    @DataBoundSetter
+    public void setSeverityChoice(String choice) {
+        severity = SeverityChoice.parse(choice);
     }
 
     public String getFullImageName() {
@@ -238,6 +249,11 @@ public class WaitForHarborWebhookStep extends Step implements Serializable {
                 items.add(severity.getSeverity(), severity.getSeverity());
             }
             return items;
+        }
+
+        @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})
+        public ListBoxModel doFillSeverityChoiceItems() {
+            return doFillSeverityItems();
         }
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]", "lgtm[jenkins/no-permission-check]"})

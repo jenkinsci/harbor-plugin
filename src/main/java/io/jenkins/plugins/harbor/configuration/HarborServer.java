@@ -12,6 +12,7 @@ import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.security.HarborPermissions;
 import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
 import io.jenkins.plugins.harbor.util.AbortPipelineChoice;
+import io.jenkins.plugins.harbor.util.SeverityChoice;
 import java.io.Serializable;
 import java.util.Collections;
 import java.util.logging.Logger;
@@ -101,12 +102,12 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
 
     /** Form value for the optional severity override. */
     public String getSeverityChoice() {
-        return severity == null ? "" : severity.getSeverity();
+        return SeverityChoice.format(severity);
     }
 
     @DataBoundSetter
     public void setSeverityChoice(String choice) {
-        severity = choice == null || choice.isBlank() ? null : Severity.valueOf(choice);
+        severity = SeverityChoice.parse(choice);
     }
 
     /** Optional per-server timeout override; {@code null} uses the global default. */

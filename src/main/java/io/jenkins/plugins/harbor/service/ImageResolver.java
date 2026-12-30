@@ -144,7 +144,11 @@ public class ImageResolver {
                 afterName = true;
                 continue;
             }
-            // Legacy push output is accepted only immediately after the matching name.
+            // Jenkins inserts an echo marker between successive Pipeline echo messages.
+            if (afterName && line.trim().equals("[Pipeline] echo")) {
+                continue;
+            }
+            // Legacy push output is accepted only after the matching name.
             if (afterName && foundImageDigest == null && digestMatcher.find()) {
                 foundImageDigest = digestMatcher.group(2);
             }

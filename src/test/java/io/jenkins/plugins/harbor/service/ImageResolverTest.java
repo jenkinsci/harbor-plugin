@@ -27,6 +27,17 @@ class ImageResolverTest {
     }
 
     @Test
+    void pairsLegacyDigestAcrossPipelineEchoMarkers() {
+        String digest = "sha256:" + "a".repeat(64);
+        var image = ImageResolver.parseConsoleLines(Arrays.asList(
+                "[Pipeline] echo",
+                "#12 naming to registry.example.com/library/ubuntu:22.04 using cache done",
+                "[Pipeline] echo",
+                "12345: digest: " + digest + " size: 100"));
+        assertEquals(digest, image.getImageDigest());
+    }
+
+    @Test
     void parsesBuildxImageAndDigest() {
         ExecutableImage image = ImageResolver.parseConsoleLines(Arrays.asList(
                 "#16 exporting to image",

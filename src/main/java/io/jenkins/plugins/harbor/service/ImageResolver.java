@@ -28,7 +28,9 @@ public class ImageResolver {
     private static final Pattern BUILD_IMAGE_DIGEST_PATTERN =
             Pattern.compile("(\\d+): digest: (sha256:[a-f0-9]+) size: (\\d+)");
     private static final Pattern BUILDX_IMAGE_DIGEST_PATTERN =
-            Pattern.compile("#(\\d+):?\\s+writing image (sha256:[a-f0-9]+).*done");
+            Pattern.compile("^\\s*(?:#(\\d+):?\\s+)?writing image (sha256:[a-f0-9]+).*done");
+    private static final Pattern BUILDX_EXPORT_START_PATTERN = Pattern.compile("^\\s*#(\\d+):?\\s+exporting to image");
+    private static final Pattern BUILDX_BUILD_START_PATTERN = Pattern.compile("^\\s*#0\\s+building with ");
     private static final Pattern SHA256_DIGEST_PATTERN = Pattern.compile("sha256:[0-9a-fA-F]{64}");
 
     public ExecutableImage resolve(String fullImageName, Run<?, ?> run, Launcher launcher, EnvVars env)
@@ -112,32 +114,54 @@ public class ImageResolver {
             return null;
         }
         String foundImageName = null;
-        String nameStep = null;
-        String legacyDigest = null;
+        String foundImageDigest = null;
+        String bareDigest = null;
+        boolean afterName = false;
         var digestsByStep = new HashMap<String, String>();
         for (String line : lines) {
             if (line == null) {
                 continue;
             }
+            if (BUILDX_BUILD_START_PATTERN.matcher(line).find()) {
+                digestsByStep.clear();
+                bareDigest = null;
+            }
+            Matcher exportStart = BUILDX_EXPORT_START_PATTERN.matcher(line);
+            if (exportStart.find()) {
+                digestsByStep.remove(exportStart.group(1));
+                bareDigest = null;
+            }
             Matcher nameMatcher = BUILD_IMAGE_NAME_PATTERN.matcher(line);
             Matcher digestMatcher = BUILD_IMAGE_DIGEST_PATTERN.matcher(line);
             Matcher buildxDigestMatcher = BUILDX_IMAGE_DIGEST_PATTERN.matcher(line);
             if (nameMatcher.find()) {
-                nameStep = nameMatcher.group(1);
                 foundImageName = nameMatcher.group(2);
-                legacyDigest = null;
+                foundImageDigest = digestsByStep.remove(nameMatcher.group(1));
+                if (foundImageDigest == null) {
+                    foundImageDigest = bareDigest;
+                }
+                bareDigest = null;
+                afterName = true;
+                continue;
             }
-            if (digestMatcher.find()) {
-                legacyDigest = digestMatcher.group(2);
+            // Legacy push output is accepted only immediately after the matching name.
+            if (afterName && foundImageDigest == null && digestMatcher.find()) {
+                foundImageDigest = digestMatcher.group(2);
             }
+            afterName = false;
             if (buildxDigestMatcher.find()) {
-                digestsByStep.put(buildxDigestMatcher.group(1), buildxDigestMatcher.group(2));
+                if (buildxDigestMatcher.group(1) == null) {
+                    bareDigest = buildxDigestMatcher.group(2);
+                } else {
+                    digestsByStep.put(buildxDigestMatcher.group(1), buildxDigestMatcher.group(2));
+                }
+            } else {
+                bareDigest = null;
             }
         }
         if (foundImageName == null) {
             return null;
         }
-        String foundImageDigest = digestsByStep.getOrDefault(nameStep, legacyDigest);
         return new ConsoleImageInfo(foundImageName, foundImageDigest);
     }
 

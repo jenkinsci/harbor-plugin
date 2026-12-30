@@ -82,6 +82,44 @@ class ImageResolverTest {
     }
 
     @Test
+    void parsesBareWritingImageBeforeName() {
+        String digest = "sha256:" + "a".repeat(64);
+        var image = ImageResolver.parseConsoleLines(Arrays.asList(
+                "writing image " + digest + " done", "#16 naming to registry.example.com/team/app:1 done"));
+        assertEquals(digest, image.getImageDigest());
+    }
+
+    @Test
+    void doesNotReuseStepDigestAcrossBuilds() {
+        String digest = "sha256:" + "a".repeat(64);
+        var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
+                "#16 writing image " + digest + " done",
+                "#16 naming to registry.example.com/team/first:1 done",
+                "#16 naming to registry.example.com/team/second:1 done"));
+        assertEquals("registry.example.com/team/second:1", info.imageName);
+        assertNull(info.imageDigest);
+    }
+
+    @Test
+    void doesNotReuseLegacyDigestFromEarlierCommand() {
+        String digest = "sha256:" + "a".repeat(64);
+        var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
+                "12345: digest: " + digest + " size: 100",
+                "#16 naming to registry.example.com/team/app:1 done"));
+        assertNull(info.imageDigest);
+    }
+
+    @Test
+    void clearsUnmatchedDigestAtNewBuildBoundary() {
+        String digest = "sha256:" + "a".repeat(64);
+        var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
+                "#16 writing image " + digest + " done",
+                "#0 building with default instance using docker driver",
+                "#16 naming to registry.example.com/team/app:1 done"));
+        assertNull(info.imageDigest);
+    }
+
+    @Test
     void parsesDockerInspectJsonArray() {
         String output =
                 "[\"registry.example.com:8443/team/app@sha256:abc\"," + "\"mirror.example.com/team/app@sha256:def\"]";

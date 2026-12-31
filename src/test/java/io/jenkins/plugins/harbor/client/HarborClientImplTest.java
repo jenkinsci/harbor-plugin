@@ -82,6 +82,15 @@ public class HarborClientImplTest {
     }
 
     @Test
+    public void numericProjectNamesAreSentAsNames(JenkinsRule jenkins) throws Exception {
+        server.enqueue(new MockResponse().setBody("{\"metadata\":{\"auto_scan\":\"true\"}}"));
+        assertEquals(Boolean.TRUE, client(false).getProjectAutoScan("123"));
+        RecordedRequest request = server.takeRequest();
+        assertEquals("/api/v2.0/projects/123", request.getPath());
+        assertEquals("true", request.getHeader("X-Is-Resource-Name"));
+    }
+
+    @Test
     public void rejectsOversizedResponseByContentLengthAndSizeLimitIsConfigurable(JenkinsRule jenkins)
             throws Exception {
         server.enqueue(new MockResponse()

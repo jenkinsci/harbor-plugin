@@ -15,7 +15,6 @@ import io.jenkins.plugins.harbor.util.AbortPipelineChoice;
 import io.jenkins.plugins.harbor.util.SeverityChoice;
 import java.io.Serializable;
 import java.util.Collections;
-import java.util.logging.Logger;
 import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.plaincredentials.StringCredentials;
 import org.kohsuke.stapler.DataBoundConstructor;
@@ -24,7 +23,6 @@ import org.kohsuke.stapler.QueryParameter;
 
 public class HarborServer extends AbstractDescribableImpl<HarborServer> implements Serializable {
     private static final long serialVersionUID = 1L;
-    private static final Logger logger = Logger.getLogger(HarborServer.class.getName());
     private String name;
     private String baseUrl;
     private String webhookSecretId;

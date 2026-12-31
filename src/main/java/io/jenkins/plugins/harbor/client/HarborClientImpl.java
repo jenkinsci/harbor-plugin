@@ -268,7 +268,17 @@ public class HarborClientImpl implements HarborClient {
             return null;
         }
         Object autoScan = ((Map<?, ?>) metadata).get("auto_scan");
-        return autoScan == null ? null : Boolean.valueOf(String.valueOf(autoScan));
+        if (autoScan == null) {
+            return null;
+        }
+        String value = String.valueOf(autoScan).trim();
+        if ("true".equalsIgnoreCase(value)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return Boolean.FALSE;
+        }
+        return null;
     }
 
     /**

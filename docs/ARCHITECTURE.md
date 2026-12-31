@@ -138,7 +138,7 @@ compatibility.
 `onResume()` re-registers the listener (idempotent) only when the execution is not completed,
 re-schedules the timeout and polling from the persisted deadline/interval, re-checks Harbor, and
 falls back to the cached webhook event. Completed executions are guarded by a `completed` flag so
-callbacks are delivered at most once; `RestartableJenkinsRule` tests cover paused execution across
+callbacks are delivered at most once; `JenkinsSessionExtension` tests cover paused execution across
 controller restarts.
 
 ## CPS and serialization constraints

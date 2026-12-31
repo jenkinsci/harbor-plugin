@@ -258,6 +258,7 @@ public class HarborScanReportAction implements Action, Serializable {
         rsp.setStatus(HttpServletResponse.SC_OK);
         rsp.setContentType(contentType);
         rsp.setHeader("Content-Disposition", "inline; filename=\"" + filename + "\"");
+        rsp.setHeader("X-Content-Type-Options", "nosniff");
         try (Writer writer = rsp.getWriter()) {
             writer.write(body);
         }

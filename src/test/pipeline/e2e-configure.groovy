@@ -68,7 +68,6 @@ def configureJob = { String name, String fixtureFile ->
 
 configureJob('e2e', fixturePath)
 configureJob('e2e-success', successFixturePath)
-approval.preapproveAll()
 approval.save()
 // Mark the first-run setup wizard complete so the local browser lands on the
 // dashboard instead of the Unlock Jenkins page.

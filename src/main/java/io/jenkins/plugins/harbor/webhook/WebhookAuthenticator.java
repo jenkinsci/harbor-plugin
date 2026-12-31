@@ -71,12 +71,14 @@ public final class WebhookAuthenticator {
             return true;
         }
 
-        for (StringCredentials credential : CredentialsProvider.lookupCredentials(
-                StringCredentials.class, Jenkins.get(), ACL.SYSTEM, Collections.emptyList())) {
-            if (secretIds.contains(credential.getId())) {
-                String secret = credential.getSecret().getPlainText();
-                if (secret != null && !secret.isEmpty()) {
-                    secrets.add(secret);
+        Jenkins jenkins = Jenkins.getInstanceOrNull();
+        if (jenkins != null) {
+            for (StringCredentials credential : CredentialsProvider.lookupCredentials(
+                    StringCredentials.class, jenkins, ACL.SYSTEM, Collections.emptyList())) {
+                if (secretIds.contains(credential.getId())
+                        && credential.getSecret() != null
+                        && !credential.getSecret().getPlainText().isEmpty()) {
+                    secrets.add(credential.getSecret().getPlainText());
                 }
             }
         }

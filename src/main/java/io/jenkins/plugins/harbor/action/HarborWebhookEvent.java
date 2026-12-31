@@ -142,7 +142,29 @@ public class HarborWebhookEvent {
     }
 
     public String getImageName() {
-        return String.format("%s/%s:%s@%s", namespace, name, tag, digest);
+        StringBuilder builder = new StringBuilder();
+        if (namespace != null && !namespace.trim().isEmpty()) {
+            builder.append(namespace);
+        }
+        if (name != null && !name.trim().isEmpty()) {
+            if (builder.length() > 0) {
+                builder.append('/');
+            }
+            builder.append(name);
+        }
+        if (tag != null && !tag.trim().isEmpty()) {
+            if (builder.length() > 0) {
+                builder.append(':');
+            }
+            builder.append(tag);
+        }
+        if (digest != null && !digest.trim().isEmpty()) {
+            if (builder.length() > 0) {
+                builder.append('@');
+            }
+            builder.append(digest);
+        }
+        return builder.length() == 0 ? "<unknown>" : builder.toString();
     }
 
     public List<Resource> getResources() {

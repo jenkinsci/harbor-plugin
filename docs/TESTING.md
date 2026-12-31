@@ -12,7 +12,7 @@ dependencies.
 | Pure unit tests | `src/test/java/io/jenkins/plugins/harbor/**` (non-`JenkinsRule` tests) | Severity policy, duration parsing, image parsing/resolution, scan overview MIME selection, report JSON/SARIF, webhook authentication/validation, contract fixtures | JDK 21 + Maven |
 | HTTP client tests | `src/test/java/io/jenkins/plugins/harbor/client/HarborClientImplTest.java` | Harbor request shape, Basic Auth, headers, `addition_links`, vulnerability additions endpoint with v1.1 and legacy v1.0 payloads, error responses | `MockWebServer` + `JenkinsRule` (proxy selector reads Jenkins proxy config) |
 | Pipeline tests | `src/test/java/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookStepTest.java` | Real pipelines in an in-process Jenkins: threshold pass/fail/continue, severity precedence, timeout, polling fallback/disable, transient API retry, webhook pause/resume, forged/missing-secret rejection, strict webhook mode, malformed payloads, duplicate deliveries, cache consumption/bounds, multi-resource aggregation, listener cleanup, report action and JSON/SARIF/UI endpoints | `workflow-*` test dependencies + `JenkinsRule` |
-| Restart tests | `src/test/java/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookRestartTest.java` | Paused execution survives a controller restart: CPS serialization, webhook resume, timeout reconstruction | `RestartableJenkinsRule` |
+| Restart tests | `src/test/java/io/jenkins/plugins/harbor/steps/WaitForHarborWebhookRestartTest.java` | Paused execution survives a controller restart: CPS serialization, webhook resume, timeout reconstruction | `JenkinsSessionExtension` |
 | Contract fixtures | `src/test/resources/io/jenkins/plugins/harbor/contracts/` and `WebhookPayloadParsingTest` | Versioned Harbor API and webhook payload shapes (v1.1, legacy v1.0, multi-resource) | none |
 | End-to-end | `.github/workflows/e2e.yaml`, `src/test/pipeline/` | Real Harbor + Jenkins + Docker pipeline + Trivy + webhook secret + failure/success paths + report assertions | Docker, network, ~15–25 min per Harbor version |
 
@@ -108,7 +108,8 @@ at the time of writing). Each matrix job:
 5. Fetches `.../harbor-scan-report/json` and `.../harbor-scan-report/sarif` for both jobs and
    uploads them as workflow artifacts.
 
-Run it locally with `gh workflow run e2e.yaml` and inspect the uploaded artifacts and diagnostics
+Trigger a manual run with `gh workflow run e2e.yaml` (runs on GitHub Actions, not locally) and
+inspect the uploaded artifacts and diagnostics
 step. The weekly schedule runs the same matrix because each Harbor stack is heavy; manual runs are
 still supported for changes to pipeline-facing behavior, the Harbor client, or before a release.
 

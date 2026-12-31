@@ -30,6 +30,9 @@ JENKINS_HOME_DIR ?= $(CURDIR)/target/e2e-jenkins-home
 
 FIXTURES := src/test/pipeline
 LOCAL_E2E := src/test/pipeline/local-e2e.sh
+# v2.16+ publishes architecture-specific offline installers
+# (harbor-offline-installer-vX.Y.Z-amd64.tgz); the exact asset name is resolved
+# from the GitHub release at download time (see harbor-install below).
 HARBOR_TGZ := $(HARBOR_HOME)/harbor-offline-installer-$(HARBOR_VERSION).tgz
 HARBOR_RELEASE_URL := https://github.com/goharbor/harbor/releases/download/$(HARBOR_VERSION)/harbor-offline-installer-$(HARBOR_VERSION).tgz
 
@@ -99,8 +102,11 @@ harbor-wait: ## Wait for the local Harbor API to report healthy
 harbor-install: ## Download, install, and start pinned Harbor (idempotent; preserves cert/data)
 	@mkdir -p "$(HARBOR_HOME)"
 	@if [ ! -f "$(HARBOR_TGZ)" ]; then \
-	  echo "Downloading $(HARBOR_RELEASE_URL)"; \
-	  curl -fsSL -o "$(HARBOR_TGZ).part" "$(HARBOR_RELEASE_URL)" && \
+	  url=$$(curl -fsSL "https://api.github.com/repos/goharbor/harbor/releases/tags/$(HARBOR_VERSION)" \
+	    | jq -r '[.assets[].browser_download_url | select(test("/harbor-offline-installer-.*\\.tgz$$")) | select((test("arm64")) | not)][0] // empty'); \
+	  [ -n "$$url" ] || url="$(HARBOR_RELEASE_URL)"; \
+	  echo "Downloading $$url"; \
+	  curl -fsSL -o "$(HARBOR_TGZ).part" "$$url" && \
 	    mv "$(HARBOR_TGZ).part" "$(HARBOR_TGZ)"; \
 	fi
 	@if [ ! -f "$(HARBOR_HOME)/harbor.yml.tmpl" ] || \

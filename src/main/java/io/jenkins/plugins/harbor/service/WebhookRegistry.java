@@ -18,9 +18,7 @@ public class WebhookRegistry {
 
     public void addListener(Consumer<HarborWebhookEvent> listener) {
         Objects.requireNonNull(listener, "listener");
-        if (!listeners.contains(listener)) {
-            listeners.add(listener);
-        }
+        listeners.addIfAbsent(listener);
     }
 
     public void removeListener(Consumer<HarborWebhookEvent> listener) {

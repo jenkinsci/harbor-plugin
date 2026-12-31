@@ -56,8 +56,14 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
         if (Util.fixEmptyAndTrim(name) == null) {
             throw new HarborException("The Harbor Server Name Is Invalid: server name is empty");
         }
-        return get().getServers().stream()
-                .filter(harborServer -> harborServer != null && Objects.equals(name, harborServer.getName()))
+        HarborPluginGlobalConfiguration config = get();
+        if (config == null) {
+            throw new HarborException("The Harbor plugin global configuration is unavailable");
+        }
+        String trimmed = name.trim();
+        return config.getServers().stream()
+                .filter(harborServer ->
+                        harborServer != null && Objects.equals(trimmed, Util.fixEmptyAndTrim(harborServer.getName())))
                 .findFirst()
                 .orElseThrow(() -> new HarborException("The Harbor Server Name Is Invalid: " + name));
     }

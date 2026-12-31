@@ -23,6 +23,14 @@ public final class DurationParser {
             throw new IllegalArgumentException("Timeout value is required");
         }
         String input = value.trim().toLowerCase();
+        try {
+            return parseInternal(input, value);
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new IllegalArgumentException("Timeout value is out of range: " + value, e);
+        }
+    }
+
+    private static Duration parseInternal(String input, String original) {
         if (BARE_NUMBER.matcher(input).matches()) {
             long minutes = Long.parseLong(input);
             if (minutes <= 0) {
@@ -36,7 +44,7 @@ public final class DurationParser {
         int matchedLength = 0;
         while (matcher.find()) {
             if (matcher.start() != matchedLength) {
-                throw new IllegalArgumentException("Invalid timeout value: " + value);
+                throw new IllegalArgumentException("Invalid timeout value: " + original);
             }
             long amount = Long.parseLong(matcher.group(1));
             String unit = matcher.group(2);
@@ -62,7 +70,7 @@ public final class DurationParser {
             matchedLength = matcher.end();
         }
         if (matchedLength == 0 || matchedLength != input.length()) {
-            throw new IllegalArgumentException("Invalid timeout value: " + value);
+            throw new IllegalArgumentException("Invalid timeout value: " + original);
         }
         if (totalMillis <= 0) {
             throw new IllegalArgumentException("Timeout must be greater than zero");

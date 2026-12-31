@@ -333,7 +333,7 @@ remove unused server records with secrets.
 ## Scan reports
 
 Every terminal outcome (pass, threshold failure, scan error, or timeout) attaches a
-`HarborScanReportAction` to the build. It is available in three forms:
+`HarborScanReportAction` to the build. It is available in four forms:
 
 | Location | Description |
 | --- | --- |

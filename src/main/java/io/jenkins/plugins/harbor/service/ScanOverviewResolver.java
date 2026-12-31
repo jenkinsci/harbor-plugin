@@ -26,27 +26,22 @@ public final class ScanOverviewResolver {
         if (scanOverview == null || scanOverview.isEmpty()) {
             return null;
         }
-        NativeReportSummary summary =
-                nonNullEntry(scanOverview.get(HarborConstants.HarborVulnerabilityReportV11MimeType));
+        NativeReportSummary summary = scanOverview.get(HarborConstants.HarborVulnerabilityReportV11MimeType);
         if (summary != null) {
             return summary;
         }
-        summary = nonNullEntry(scanOverview.get(HarborConstants.HarborVulnReportv1MimeType));
+        summary = scanOverview.get(HarborConstants.HarborVulnReportv1MimeType);
         if (summary != null) {
             return summary;
         }
         // Deterministic fallback for Harbor variants that use a slightly different MIME string.
         for (Map.Entry<String, NativeReportSummary> entry : new TreeMap<>(scanOverview).entrySet()) {
-            NativeReportSummary value = nonNullEntry(entry.getValue());
+            NativeReportSummary value = entry.getValue();
             if (value != null) {
                 return value;
             }
         }
         return null;
-    }
-
-    private static NativeReportSummary nonNullEntry(NativeReportSummary summary) {
-        return summary == null ? null : summary;
     }
 
     public static ScanOutcome toOutcome(NativeReportSummary summary) {

@@ -110,7 +110,7 @@ configure)
         --data-urlencode "script@src/test/pipeline/e2e-configure.groovy" \
         "${JENKINS_URL}/scriptText")
     echo "${out}"
-    grep -q E2E_CONFIGURE_OK <<<"${out}" || {
+    printf '%s\n' "${out}" | grep -q E2E_CONFIGURE_OK || {
         echo "configuration failed" >&2
         exit 1
     }
@@ -125,9 +125,11 @@ setup)
             -H 'Content-Type: application/json' \
             -d "{\"project_name\": \"${HARBOR_PROJECT}\", \"metadata\": {\"public\": \"true\", \"auto_scan\": \"true\"}}"
     fi
-    code=$(hcurl -sk -o /dev/null -w '%{http_code}' -u "admin:${pass}" \
-        "${HARBOR_URL}/projects/${HARBOR_PROJECT}/webhook/policies/jenkins-e2e")
-    if [ "${code}" = "404" ]; then
+    # Harbor addresses webhook policies by numeric id; look the policy up by name
+    # through the list endpoint instead of GET .../policies/{name}.
+    existing=$(hcurl -sfk -u "admin:${pass}" \
+        "${HARBOR_URL}/webhooks?p=1&page_size=100&name=jenkins-e2e") || existing=""
+    if ! printf '%s' "${existing}" | grep -q '"name":"jenkins-e2e"'; then
         hcurl -sfk -u "admin:${pass}" \
             -X POST "${HARBOR_URL}/projects/${HARBOR_PROJECT}/webhook/policies" \
             -H 'Content-Type: application/json' \
@@ -156,7 +158,7 @@ trigger)
     done
     ;;
 *)
-    echo "usage: $0 {network|wire|trust-ca|configure|setup|status}" >&2
+    echo "usage: $0 {network|wire|trust-ca|configure|setup|status|trigger}" >&2
     exit 2
     ;;
 esac

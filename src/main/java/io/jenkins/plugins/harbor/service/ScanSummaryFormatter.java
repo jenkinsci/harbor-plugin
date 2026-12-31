@@ -37,7 +37,7 @@ public final class ScanSummaryFormatter {
                 .append(" total, ")
                 .append(summary.getFixable())
                 .append(" fixable - ")
-                .append(countsBySeverity(summary, report.getThreshold()))
+                .append(countsBySeverity(summary))
                 .append("\n");
         block.append("Threshold:        ").append(thresholdLabel(report)).append("\n");
         block.append("Result:           ").append(resultLine(report)).append("\n");
@@ -85,7 +85,7 @@ public final class ScanSummaryFormatter {
         return message.toString();
     }
 
-    private static String countsBySeverity(VulnerabilitySummary summary, Severity threshold) {
+    private static String countsBySeverity(VulnerabilitySummary summary) {
         StringBuilder counts = new StringBuilder();
         for (Severity severity : SEVERITY_ORDER) {
             if (counts.length() > 0) {
@@ -110,7 +110,7 @@ public final class ScanSummaryFormatter {
     private static String thresholdLabel(ScanReport report) {
         Severity threshold = report.getThreshold();
         if (threshold == null) {
-            return null;
+            return "<unset>";
         }
         String source = report.getThresholdSource() == null
                 ? null

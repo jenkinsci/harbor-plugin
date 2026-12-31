@@ -33,7 +33,7 @@ public class WebhookRateLimiter {
         }
         lastSeenMillis = nowMillis;
 
-        String key = sourceKey == null || sourceKey.trim().isEmpty() ? "<unknown>" : sourceKey;
+        String key = sourceKey == null || sourceKey.trim().isEmpty() ? "<unknown>" : sourceKey.trim();
         Window window = windows.get(key);
 
         if (window == null) {

@@ -36,7 +36,16 @@ class DurationParserTest {
         assertEquals(0L, DurationParser.parsePollIntervalMillis("0"));
         assertEquals(0L, DurationParser.parsePollIntervalMillis("0s"));
         assertEquals(0L, DurationParser.parsePollIntervalMillis("0ms"));
+        // 0h0m is a zero total but a well-formed timeout string; parse() rejects it
+        // because a timeout must be greater than zero. Only the poll interval accepts 0.
+        assertThrows(IllegalArgumentException.class, () -> DurationParser.parse("0h0m"));
         assertThrows(IllegalArgumentException.class, () -> DurationParser.parsePollIntervalMillis("nope"));
+    }
+
+    @Test
+    void rejectsOutOfRangeValuesAsIllegalArgument() {
+        assertThrows(IllegalArgumentException.class, () -> DurationParser.parse("99999999999999999999s"));
+        assertThrows(IllegalArgumentException.class, () -> DurationParser.parse("99999999999999999999"));
     }
 
     @Test

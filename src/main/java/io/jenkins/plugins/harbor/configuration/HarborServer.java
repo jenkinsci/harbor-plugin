@@ -44,6 +44,20 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
         this.debugLogging = debugLogging;
     }
 
+    /**
+     * Copy constructor for configuration rollback snapshots. Package-private:
+     * {@link HarborPluginGlobalConfiguration.RawState} deep-copies the server list
+     * before {@code bindJSON} so a failed save can restore the exact previous state
+     * even if binding mutates the existing objects in place.
+     */
+    HarborServer(HarborServer other) {
+        this(other.name, other.baseUrl, other.webhookSecretId, other.skipTlsVerify, other.debugLogging);
+        this.severity = other.severity;
+        this.timeout = other.timeout;
+        this.pollInterval = other.pollInterval;
+        this.abortPipeline = other.abortPipeline;
+    }
+
     public String getName() {
         return name;
     }

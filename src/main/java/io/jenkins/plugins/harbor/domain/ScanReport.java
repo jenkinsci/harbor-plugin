@@ -196,6 +196,9 @@ public class ScanReport implements Serializable {
             report.endedAtEpochMillis = epochMillis;
             report.generatedAtEpochMillis = epochMillis;
             if (report.startedAtEpochMillis > 0 && epochMillis >= report.startedAtEpochMillis) {
+                // Intentionally replaces the Harbor-reported scan duration (set by outcome())
+                // with the step's wall-clock duration: the build report describes how long the
+                // pipeline step waited, which is what Jenkins users compare against build history.
                 report.durationMillis = epochMillis - report.startedAtEpochMillis;
             }
             return this;

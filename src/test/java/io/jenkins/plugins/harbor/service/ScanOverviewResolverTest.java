@@ -79,7 +79,8 @@ class ScanOverviewResolverTest {
         assertEquals("Trivy", outcome.getScannerName());
         assertEquals("Aqua Security", outcome.getScannerVendor());
         assertEquals("v0.76.2", outcome.getScannerVersion());
-        assertEquals(2456L, outcome.getDurationMillis());
+        // Harbor's wire `duration` is in whole seconds; the domain model uses millis.
+        assertEquals(2456_000L, outcome.getDurationMillis());
         assertEquals(3, outcome.getSummary().getTotal());
         assertEquals(2, outcome.getSummary().getFixable());
         assertEquals(1, outcome.getSummary().getCount(Severity.Critical));

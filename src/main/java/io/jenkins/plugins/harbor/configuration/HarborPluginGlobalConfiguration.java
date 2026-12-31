@@ -153,13 +153,64 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
             throw new AccessDeniedException3(Jenkins.get().getAuthentication2(), HarborPermissions.CONFIGURE);
         }
         ConfigurationSnapshot before = ConfigurationSnapshot.of(this);
-        req.bindJSON(this, json);
-        validateServers();
-        validateWebhookConfiguration();
-        validateDurations();
+        RawState rollback = RawState.capture(this);
+        try {
+            req.bindJSON(this, json);
+            validateServers();
+            validateWebhookConfiguration();
+            validateDurations();
+        } catch (FormException | RuntimeException e) {
+            // Never leave invalid configuration in memory: a failed save must not make the
+            // in-memory singleton diverge from the persisted configuration.
+            rollback.restore(this);
+            throw e;
+        }
         recordConfigurationChange(before);
         save();
         return true;
+    }
+
+    /**
+     * Raw field values captured before {@code bindJSON} so a failed {@link #configure} can restore
+     * the previously valid configuration instead of leaving invalid state in memory. Package-private
+     * for tests.
+     */
+    static final class RawState {
+        private final List<HarborServer> servers;
+        private final Severity severity;
+        private final boolean requireWebhookSecret;
+        private final String timeout;
+        private final String pollInterval;
+
+        private RawState(
+                List<HarborServer> servers,
+                Severity severity,
+                boolean requireWebhookSecret,
+                String timeout,
+                String pollInterval) {
+            this.servers = servers;
+            this.severity = severity;
+            this.requireWebhookSecret = requireWebhookSecret;
+            this.timeout = timeout;
+            this.pollInterval = pollInterval;
+        }
+
+        static RawState capture(HarborPluginGlobalConfiguration config) {
+            return new RawState(
+                    new ArrayList<>(config.servers == null ? Collections.emptyList() : config.servers),
+                    config.severity,
+                    config.requireWebhookSecret,
+                    config.timeout,
+                    config.pollInterval);
+        }
+
+        void restore(HarborPluginGlobalConfiguration config) {
+            config.servers = servers;
+            config.severity = severity;
+            config.requireWebhookSecret = requireWebhookSecret;
+            config.timeout = timeout;
+            config.pollInterval = pollInterval;
+        }
     }
 
     /**
@@ -426,7 +477,32 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
             if (urlError != null) {
                 throw new FormException("Invalid Harbor server base URL for " + name + ": " + urlError, "servers");
             }
+            String durationError = validateServerDurations(server, name);
+            if (durationError != null) {
+                throw new FormException(durationError, "servers");
+            }
         }
+    }
+
+    /**
+     * Validates a server's optional timeout/poll interval overrides at save time so invalid values
+     * are rejected here instead of failing only at Pipeline runtime. Blank values inherit the
+     * global defaults and are valid.
+     */
+    private static String validateServerDurations(HarborServer server, String name) {
+        try {
+            String timeout = server.getTimeout();
+            if (timeout != null && !timeout.trim().isEmpty()) {
+                DurationParser.parse(timeout);
+            }
+            String pollInterval = server.getPollInterval();
+            if (pollInterval != null && !pollInterval.trim().isEmpty()) {
+                DurationParser.parsePollIntervalMillis(pollInterval);
+            }
+        } catch (IllegalArgumentException e) {
+            return "Invalid duration for Harbor server " + name + ": " + e.getMessage();
+        }
+        return null;
     }
 
     @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})

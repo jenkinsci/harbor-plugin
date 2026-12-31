@@ -115,8 +115,7 @@ class ImageResolverTest {
     void doesNotReuseLegacyDigestFromEarlierCommand() {
         String digest = "sha256:" + "a".repeat(64);
         var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
-                "12345: digest: " + digest + " size: 100",
-                "#16 naming to registry.example.com/team/app:1 done"));
+                "12345: digest: " + digest + " size: 100", "#16 naming to registry.example.com/team/app:1 done"));
         assertNull(info.imageDigest);
     }
 

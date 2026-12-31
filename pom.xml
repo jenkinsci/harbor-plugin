@@ -36,6 +36,8 @@
     <ban-junit4-imports.skip>false</ban-junit4-imports.skip>
     <maven.compiler.source>21</maven.compiler.source>
     <maven.compiler.target>21</maven.compiler.target>
+    <!-- must stay in sync with the okhttp version brought in by the BOM-managed okhttp-api plugin -->
+    <okhttp3.version>5.5.0</okhttp3.version>
   </properties>
 
   <dependencyManagement>
@@ -92,7 +94,7 @@
     <dependency>
       <groupId>com.squareup.okhttp3</groupId>
       <artifactId>mockwebserver</artifactId>
-      <version>5.5.0</version>
+      <version>${okhttp3.version}</version>
       <scope>test</scope>
     </dependency>
     <!-- test only: configuration-as-code round-trip test harness -->

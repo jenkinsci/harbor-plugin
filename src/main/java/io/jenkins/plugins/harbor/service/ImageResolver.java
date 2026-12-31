@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,11 +24,13 @@ import java.util.regex.Pattern;
  */
 public class ImageResolver {
     public static final int MAX_LOG_LINES = 1000;
-    private static final Pattern BUILD_IMAGE_NAME_PATTERN = Pattern.compile("#\\d+ naming to (\\S+) .*done");
+    private static final Pattern BUILD_IMAGE_NAME_PATTERN = Pattern.compile("#(\\d+) naming to (\\S+) .*done");
     private static final Pattern BUILD_IMAGE_DIGEST_PATTERN =
             Pattern.compile("(\\d+): digest: (sha256:[a-f0-9]+) size: (\\d+)");
     private static final Pattern BUILDX_IMAGE_DIGEST_PATTERN =
-            Pattern.compile("(?:#\\d+:?\\s+)?writing image (sha256:[a-f0-9]+).*done");
+            Pattern.compile("^\\s*(?:#(\\d+):?\\s+)?writing image (sha256:[a-f0-9]+).*done");
+    private static final Pattern BUILDX_EXPORT_START_PATTERN = Pattern.compile("^\\s*#(\\d+):?\\s+exporting to image");
+    private static final Pattern BUILDX_BUILD_START_PATTERN = Pattern.compile("^\\s*#0\\s+building with ");
     private static final Pattern SHA256_DIGEST_PATTERN = Pattern.compile("sha256:[0-9a-fA-F]{64}");
 
     public ExecutableImage resolve(String fullImageName, Run<?, ?> run, Launcher launcher, EnvVars env)
@@ -112,24 +115,55 @@ public class ImageResolver {
         }
         String foundImageName = null;
         String foundImageDigest = null;
+        String bareDigest = null;
+        boolean afterName = false;
+        var digestsByStep = new HashMap<String, String>();
         for (String line : lines) {
             if (line == null) {
                 continue;
+            }
+            if (BUILDX_BUILD_START_PATTERN.matcher(line).find()) {
+                digestsByStep.clear();
+                bareDigest = null;
+            }
+            Matcher exportStart = BUILDX_EXPORT_START_PATTERN.matcher(line);
+            if (exportStart.find()) {
+                digestsByStep.remove(exportStart.group(1));
+                bareDigest = null;
             }
             Matcher nameMatcher = BUILD_IMAGE_NAME_PATTERN.matcher(line);
             Matcher digestMatcher = BUILD_IMAGE_DIGEST_PATTERN.matcher(line);
             Matcher buildxDigestMatcher = BUILDX_IMAGE_DIGEST_PATTERN.matcher(line);
             if (nameMatcher.find()) {
-                foundImageName = nameMatcher.group(1);
+                foundImageName = nameMatcher.group(2);
+                foundImageDigest = digestsByStep.remove(nameMatcher.group(1));
+                if (foundImageDigest == null) {
+                    foundImageDigest = bareDigest;
+                }
+                bareDigest = null;
+                afterName = true;
+                continue;
             }
-            if (digestMatcher.find()) {
+            // Jenkins inserts an echo marker between successive Pipeline echo messages.
+            if (afterName && line.trim().equals("[Pipeline] echo")) {
+                continue;
+            }
+            // Legacy push output is accepted only after the matching name.
+            if (afterName && foundImageDigest == null && digestMatcher.find()) {
                 foundImageDigest = digestMatcher.group(2);
             }
+            afterName = false;
             if (buildxDigestMatcher.find()) {
-                foundImageDigest = buildxDigestMatcher.group(1);
+                if (buildxDigestMatcher.group(1) == null) {
+                    bareDigest = buildxDigestMatcher.group(2);
+                } else {
+                    digestsByStep.put(buildxDigestMatcher.group(1), buildxDigestMatcher.group(2));
+                }
+            } else {
+                bareDigest = null;
             }
         }
-        if (foundImageName == null && foundImageDigest == null) {
+        if (foundImageName == null) {
             return null;
         }
         return new ConsoleImageInfo(foundImageName, foundImageDigest);

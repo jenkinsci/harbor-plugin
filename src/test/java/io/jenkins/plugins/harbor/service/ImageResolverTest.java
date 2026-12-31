@@ -27,6 +27,17 @@ class ImageResolverTest {
     }
 
     @Test
+    void pairsLegacyDigestAcrossPipelineEchoMarkers() {
+        String digest = "sha256:" + "a".repeat(64);
+        var image = ImageResolver.parseConsoleLines(Arrays.asList(
+                "[Pipeline] echo",
+                "#12 naming to registry.example.com/library/ubuntu:22.04 using cache done",
+                "[Pipeline] echo",
+                "12345: digest: " + digest + " size: 100"));
+        assertEquals(digest, image.getImageDigest());
+    }
+
+    @Test
     void parsesBuildxImageAndDigest() {
         ExecutableImage image = ImageResolver.parseConsoleLines(Arrays.asList(
                 "#16 exporting to image",
@@ -55,6 +66,67 @@ class ImageResolverTest {
                 Arrays.asList("#10 naming to registry.example.com/library/ubuntu:22.04 done")));
         assertNull(ImageResolver.parseConsoleLines(Arrays.asList(
                 "12345: digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa size: 100")));
+    }
+
+    @Test
+    void doesNotUseAnotherBuildkitStepDigestForTheLastImage() {
+        String firstDigest = "sha256:" + "a".repeat(64);
+        String secondDigest = "sha256:" + "b".repeat(64);
+        var image = ImageResolver.parseConsoleLines(Arrays.asList(
+                "#10 writing image " + firstDigest + " done",
+                "#12 writing image " + secondDigest + " done",
+                "#12 naming to registry.example.com/team/second:1 done",
+                "#10 naming to registry.example.com/team/first:1 done",
+                "#12 writing image " + secondDigest + " done"));
+        assertEquals("registry.example.com/team/first:1", image.getImageName());
+        assertEquals(firstDigest, image.getImageDigest());
+    }
+
+    @Test
+    void leavesDigestUnsetWhenLastImageHasNoMatchingBuildkitStep() {
+        var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
+                "#10 writing image sha256:aaaa done",
+                "#10 naming to registry.example.com/team/first:1 done",
+                "#12 naming to registry.example.com/team/second:1 done"));
+        assertEquals("registry.example.com/team/second:1", info.imageName);
+        assertNull(info.imageDigest);
+    }
+
+    @Test
+    void parsesBareWritingImageBeforeName() {
+        String digest = "sha256:" + "a".repeat(64);
+        var image = ImageResolver.parseConsoleLines(Arrays.asList(
+                "writing image " + digest + " done", "#16 naming to registry.example.com/team/app:1 done"));
+        assertEquals(digest, image.getImageDigest());
+    }
+
+    @Test
+    void doesNotReuseStepDigestAcrossBuilds() {
+        String digest = "sha256:" + "a".repeat(64);
+        var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
+                "#16 writing image " + digest + " done",
+                "#16 naming to registry.example.com/team/first:1 done",
+                "#16 naming to registry.example.com/team/second:1 done"));
+        assertEquals("registry.example.com/team/second:1", info.imageName);
+        assertNull(info.imageDigest);
+    }
+
+    @Test
+    void doesNotReuseLegacyDigestFromEarlierCommand() {
+        String digest = "sha256:" + "a".repeat(64);
+        var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
+                "12345: digest: " + digest + " size: 100", "#16 naming to registry.example.com/team/app:1 done"));
+        assertNull(info.imageDigest);
+    }
+
+    @Test
+    void clearsUnmatchedDigestAtNewBuildBoundary() {
+        String digest = "sha256:" + "a".repeat(64);
+        var info = ImageResolver.parseConsoleImageInfo(Arrays.asList(
+                "#16 writing image " + digest + " done",
+                "#0 building with default instance using docker driver",
+                "#16 naming to registry.example.com/team/app:1 done"));
+        assertNull(info.imageDigest);
     }
 
     @Test

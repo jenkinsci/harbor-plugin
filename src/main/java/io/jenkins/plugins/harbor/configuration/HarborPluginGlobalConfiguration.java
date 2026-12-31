@@ -37,11 +37,14 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
     private static final Logger logger = Logger.getLogger(HarborPluginGlobalConfiguration.class.getName());
     private static final int MAX_CONFIGURATION_CHANGES = 100;
 
-    private List<HarborServer> servers;
-    private Severity severity = Severity.High;
-    private boolean requireWebhookSecret = false;
-    private String timeout = DurationParser.DEFAULT_TIMEOUT;
-    private String pollInterval = DurationParser.DEFAULT_POLL_INTERVAL;
+    // Volatile so concurrent readers (webhook authentication, running pipelines)
+    // observe configuration updates promptly; configure() additionally serializes
+    // writes and rolls the raw state back when validation fails.
+    private volatile List<HarborServer> servers;
+    private volatile Severity severity = Severity.High;
+    private volatile boolean requireWebhookSecret = false;
+    private volatile String timeout = DurationParser.DEFAULT_TIMEOUT;
+    private volatile String pollInterval = DurationParser.DEFAULT_POLL_INTERVAL;
     private List<ConfigurationChange> configurationChanges;
 
     public HarborPluginGlobalConfiguration() {
@@ -196,12 +199,14 @@ public class HarborPluginGlobalConfiguration extends GlobalConfiguration impleme
         }
 
         static RawState capture(HarborPluginGlobalConfiguration config) {
+            List<HarborServer> servers = new ArrayList<>();
+            for (HarborServer server : config.getServers()) {
+                // Deep copy: a failed bindJSON may mutate the existing server objects
+                // in place, so the rollback snapshot must not share them.
+                servers.add(server == null ? null : new HarborServer(server));
+            }
             return new RawState(
-                    new ArrayList<>(config.servers == null ? Collections.emptyList() : config.servers),
-                    config.severity,
-                    config.requireWebhookSecret,
-                    config.timeout,
-                    config.pollInterval);
+                    servers, config.severity, config.requireWebhookSecret, config.timeout, config.pollInterval);
         }
 
         void restore(HarborPluginGlobalConfiguration config) {

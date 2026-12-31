@@ -125,10 +125,10 @@ setup)
             -H 'Content-Type: application/json' \
             -d "{\"project_name\": \"${HARBOR_PROJECT}\", \"metadata\": {\"public\": \"true\", \"auto_scan\": \"true\"}}"
     fi
-    # Harbor addresses webhook policies by numeric id; look the policy up by name
-    # through the list endpoint instead of GET .../policies/{name}.
+    # Harbor addresses webhook policies by numeric id; list the project's
+    # policies and match by name instead of GET .../policies/{name}.
     existing=$(hcurl -sfk -u "admin:${pass}" \
-        "${HARBOR_URL}/webhooks?p=1&page_size=100&name=jenkins-e2e") || existing=""
+        "${HARBOR_URL}/projects/${HARBOR_PROJECT}/webhook/policies?page_size=100") || existing=""
     if ! printf '%s' "${existing}" | grep -q '"name":"jenkins-e2e"'; then
         hcurl -sfk -u "admin:${pass}" \
             -X POST "${HARBOR_URL}/projects/${HARBOR_PROJECT}/webhook/policies" \

@@ -131,7 +131,7 @@ setup)
         hcurl -sfk -u "admin:${pass}" \
             -X POST "${HARBOR_URL}/projects/${HARBOR_PROJECT}/webhook/policies" \
             -H 'Content-Type: application/json' \
-            -d "{\"name\": \"jenkins-e2e\", \"enabled\": true, \"event_types\": [\"SCANNING_COMPLETED\"], \"targets\": [{\"name\": \"jenkins-e2e\", \"type\": \"http\", \"address\": \"http://jenkins-e2e:8080/harbor-webhook/?e2e=1\", \"payload_format\": \"Default\", \"auth_header\": \"Bearer ${E2E_WEBHOOK_SECRET}\"}]}"
+            -d "{\"name\": \"jenkins-e2e\", \"enabled\": true, \"event_types\": [\"SCANNING_COMPLETED\", \"SCANNING_FAILED\", \"SCANNING_STOPPED\"], \"targets\": [{\"name\": \"jenkins-e2e\", \"type\": \"http\", \"address\": \"http://jenkins-e2e:8080/harbor-webhook/?e2e=1\", \"payload_format\": \"Default\", \"auth_header\": \"Bearer ${E2E_WEBHOOK_SECRET}\"}]}"
     fi
     echo "Harbor project + webhook ready"
     ;;

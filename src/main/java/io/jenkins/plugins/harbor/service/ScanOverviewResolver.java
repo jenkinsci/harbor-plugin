@@ -62,7 +62,9 @@ public final class ScanOverviewResolver {
                 scanner == null ? null : scanner.getName(),
                 scanner == null ? null : scanner.getVendor(),
                 scanner == null ? null : scanner.getVersion(),
-                summary.getDuration(),
+                // Harbor's native report summary expresses `duration` in whole seconds
+                // (EndTime.Unix() - StartTime.Unix()); the domain model uses millis.
+                summary.getDuration() * 1000L,
                 copy(summary.getStartTime()),
                 copy(summary.getEndTime()));
     }

@@ -352,6 +352,17 @@ public class HarborClientImplTest {
         assertSame(first.hostnameVerifier(), second.hostnameVerifier());
     }
 
+    @Test
+    public void clientBoundsTotalRequestTimeWithCallTimeout(JenkinsRule jenkins) throws Exception {
+        // readTimeout alone does not bound a slow-drip response; callTimeout must be set
+        // so a stuck Harbor cannot hold a poll worker indefinitely (see #109).
+        OkHttpClient client = okHttpClient(new HarborClientImpl(baseUrl(), null, false, false));
+        assertTrue(client.callTimeoutMillis() > 0, "callTimeout should be configured");
+        assertTrue(
+                client.callTimeoutMillis() >= client.readTimeoutMillis(),
+                "callTimeout should be at least the read timeout");
+    }
+
     private static OkHttpClient okHttpClient(HarborClientImpl client) throws Exception {
         Field field = HarborClientImpl.class.getDeclaredField("httpClient");
         field.setAccessible(true);

@@ -52,6 +52,9 @@ public class HarborClientImpl implements HarborClient {
     private static final int DEFAULT_CONNECT_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_READ_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_WRITE_TIMEOUT_SECONDS = 30;
+    // Bounds the total request time: readTimeout applies per socket read, so a
+    // slow-drip response could otherwise hold a poll worker indefinitely.
+    private static final int DEFAULT_CALL_TIMEOUT_SECONDS = 90;
     private static final String API_PING_PATH = "/ping";
     private static final String API_LIST_ALL_REPOSITORIES_PATH = "/repositories";
     private static final String API_LIST_ARTIFACTS_PATH =
@@ -104,6 +107,7 @@ public class HarborClientImpl implements HarborClient {
         httpClient.connectTimeout(DEFAULT_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         httpClient.readTimeout(DEFAULT_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         httpClient.writeTimeout(DEFAULT_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        httpClient.callTimeout(DEFAULT_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         httpClient.retryOnConnectionFailure(true);
         return httpClient;
     }

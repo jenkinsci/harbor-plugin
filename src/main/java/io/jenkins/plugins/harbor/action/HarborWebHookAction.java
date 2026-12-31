@@ -94,16 +94,20 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
     @RequirePOST
     @SuppressWarnings("lgtm[jenkins/no-permission-check]")
     public void doIndex(StaplerRequest req, StaplerResponse rsp) throws IOException {
-        String remoteHost = req.getRemoteHost();
-        if (!rateLimiter.allow(remoteHost, System.currentTimeMillis())) {
+        // Key the rate limiter on the peer address: getRemoteHost() can trigger
+        // reverse DNS lookups per request. Note that behind a reverse proxy all
+        // deliveries share one bucket; deployments that need per-source limits
+        // should rate-limit at the proxy (trusting X-Forwarded-For there).
+        String remoteAddr = req.getRemoteAddr();
+        if (!rateLimiter.allow(remoteAddr, System.currentTimeMillis())) {
             rejectedRateLimitedRequests.incrementAndGet();
-            logger.warning("Rejected Harbor webhook request from " + remoteHost + ": rate limit exceeded");
+            logger.warning("Rejected Harbor webhook request from " + remoteAddr + ": rate limit exceeded");
             rsp.sendError(TOO_MANY_REQUESTS, "Too many requests");
             return;
         }
         if (!WebhookAuthenticator.isAuthorized(req)) {
             rejectedUnauthorizedRequests.incrementAndGet();
-            logger.warning("Rejected unauthenticated Harbor webhook request from " + remoteHost);
+            logger.warning("Rejected unauthenticated Harbor webhook request from " + remoteAddr);
             rsp.sendError(UNAUTHORIZED, "Unauthorized");
             return;
         }
@@ -113,7 +117,7 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
             payload = readBoundedPayload(req);
         } catch (PayloadTooLargeException e) {
             rejectedOversizedRequests.incrementAndGet();
-            logger.warning("Rejected oversized Harbor webhook payload from " + remoteHost);
+            logger.warning("Rejected oversized Harbor webhook payload from " + remoteAddr);
             rsp.sendError(PAYLOAD_TOO_LARGE, "Payload too large");
             return;
         }
@@ -138,7 +142,7 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
             if (logger.isLoggable(Level.FINE)) {
                 logger.fine("Accepted Harbor webhook event type="
                         + webhookEventPayload.getType() + " resources="
-                        + harborWebhookEvent.getResources().size() + " from=" + remoteHost);
+                        + harborWebhookEvent.getResources().size() + " from=" + remoteAddr);
             }
             acceptedRequests.incrementAndGet();
             registry.dispatch(harborWebhookEvent);
@@ -147,13 +151,13 @@ public class HarborWebHookAction extends CrumbExclusion implements UnprotectedRo
         } catch (JsonProcessingException | IllegalArgumentException e) {
             rejectedMalformedRequests.incrementAndGet();
             if (logger.isLoggable(Level.FINE)) {
-                logger.log(Level.FINE, "Rejected malformed Harbor webhook payload from " + remoteHost, e);
+                logger.log(Level.FINE, "Rejected malformed Harbor webhook payload from " + remoteAddr, e);
             }
             rsp.sendError(BAD_REQUEST, "Invalid Harbor webhook payload");
         } catch (RuntimeException e) {
             // Never surface malformed input as an HTTP 500; listeners already isolate their own failures.
             rejectedMalformedRequests.incrementAndGet();
-            logger.log(Level.WARNING, "Failed to process Harbor webhook payload from " + remoteHost, e);
+            logger.log(Level.WARNING, "Failed to process Harbor webhook payload from " + remoteAddr, e);
             rsp.sendError(BAD_REQUEST, "Invalid Harbor webhook payload");
         }
     }

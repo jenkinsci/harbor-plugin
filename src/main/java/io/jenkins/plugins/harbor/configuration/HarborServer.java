@@ -12,6 +12,7 @@ import io.jenkins.plugins.harbor.client.models.Severity;
 import io.jenkins.plugins.harbor.security.HarborPermissions;
 import io.jenkins.plugins.harbor.service.HarborUrlBuilder;
 import io.jenkins.plugins.harbor.util.AbortPipelineChoice;
+import io.jenkins.plugins.harbor.util.DurationParser;
 import io.jenkins.plugins.harbor.util.SeverityChoice;
 import java.io.Serializable;
 import java.util.Collections;
@@ -188,6 +189,35 @@ public class HarborServer extends AbstractDescribableImpl<HarborServer> implemen
                 return FormValidation.error("Harbor server name is required.");
             }
             return FormValidation.ok();
+        }
+
+        @SuppressWarnings("lgtm[jenkins/csrf]")
+        public FormValidation doCheckTimeout(@QueryParameter String value) {
+            return checkDuration(value, false);
+        }
+
+        @SuppressWarnings("lgtm[jenkins/csrf]")
+        public FormValidation doCheckPollInterval(@QueryParameter String value) {
+            return checkDuration(value, true);
+        }
+
+        private static FormValidation checkDuration(String value, boolean pollInterval) {
+            if (!HarborPermissions.canConfigure()) {
+                return FormValidation.error("You do not have sufficient permissions.");
+            }
+            if (value == null || value.trim().isEmpty()) {
+                return FormValidation.ok("Empty uses the global default");
+            }
+            try {
+                if (pollInterval) {
+                    DurationParser.parsePollIntervalMillis(value);
+                } else {
+                    DurationParser.parse(value);
+                }
+                return FormValidation.ok();
+            } catch (IllegalArgumentException e) {
+                return FormValidation.error(e.getMessage());
+            }
         }
 
         @SuppressWarnings({"unused", "lgtm[jenkins/csrf]"})

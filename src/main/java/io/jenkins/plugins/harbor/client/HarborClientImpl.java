@@ -266,7 +266,8 @@ public class HarborClientImpl implements HarborClient {
         if (apiUrl == null) {
             throw new HarborException("The apiUrl is null in getProjectAutoScan method");
         }
-        Map<String, Object> project = JsonParser.toJava(httpGet(apiUrl), new TypeReference<Map<String, Object>>() {});
+        Map<String, Object> project =
+                JsonParser.toJava(httpGet(apiUrl, true), new TypeReference<Map<String, Object>>() {});
         Object metadata = project == null ? null : project.get("metadata");
         if (!(metadata instanceof Map)) {
             return null;
@@ -309,10 +310,17 @@ public class HarborClientImpl implements HarborClient {
     }
 
     private String httpGet(HttpUrl httpUrl) throws IOException {
+        return httpGet(httpUrl, false);
+    }
+
+    private String httpGet(HttpUrl httpUrl, boolean projectName) throws IOException {
         Request request = new Request.Builder()
                 .url(httpUrl.url())
                 .header("X-Accept-Vulnerabilities", getXAcceptVulnerabilities())
                 .build();
+        if (projectName) {
+            request = request.newBuilder().header("X-Is-Resource-Name", "true").build();
+        }
         try (Response response = httpClient.newCall(request).execute()) {
             if (response.isSuccessful()) {
                 return readBoundedBody(httpUrl, response.body());

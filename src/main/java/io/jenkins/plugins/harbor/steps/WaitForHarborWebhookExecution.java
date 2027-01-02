@@ -848,7 +848,7 @@ public class WaitForHarborWebhookExecution extends StepExecution implements Cons
             }
         }
         if (WebhookEventExecutor.execute(() -> handleWebhookEventAsync(harborWebhookEvent))) {
-            logger.info("Handling Harbor webhook event for " + harborWebhookEvent.getImageName());
+            logger.info("Handling Harbor webhook event " + eventType + " for " + harborWebhookEvent.getImageName());
         } else {
             logger.fine("Deferring Harbor webhook event handling until the executor has capacity for "
                     + harborWebhookEvent.getImageName());
